@@ -1,4 +1,4 @@
-import { and, eq, inArray, isNull } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull } from "drizzle-orm";
 import { z } from "zod";
 import type { Db, Tx } from "@/db/client";
 import * as t from "@/db/schema";
@@ -197,19 +197,37 @@ export const deleteClient = (db: Db, actor: Actor, input: unknown) =>
     return null;
   });
 
-export const setBrandOwner = (db: Db, actor: Actor, input: unknown) =>
-  perform(db, actor, { input, schema: z.object({ brandId: uuidSchema, service: z.enum(SERVICES), teamId: optionalUuid }) }, async (tx, data, log) => {
-    const brand = await one(tx.select().from(t.brands).where(eq(t.brands.id, data.brandId)), "No existe esa marca");
-    await tx.delete(t.brandOwners).where(and(eq(t.brandOwners.brandId, brand.id), eq(t.brandOwners.service, data.service)));
-    if (data.teamId) {
-      const person = await activeTeamMember(tx, data.teamId);
-      await tx.insert(t.brandOwners).values({ brandId: brand.id, service: data.service, teamId: person.id });
-      await log("brand.owner", `${actor.name} puso a ${person.name} a cargo de ${SERVICE_LABEL[data.service]} en ${brand.name}`, brand.clientId);
-    } else {
-      await log("brand.owner", `${actor.name} dejó sin responsable ${SERVICE_LABEL[data.service]} en ${brand.name}`, brand.clientId);
-    }
-    return null;
-  });
+/** Define quiénes se ocupan de un servicio de una marca, en orden: el primero es el principal. */
+export const setBrandOwners = (db: Db, actor: Actor, input: unknown) =>
+  perform(
+    db,
+    actor,
+    { input, schema: z.object({ brandId: uuidSchema, service: z.enum(SERVICES), teamIds: z.array(uuidSchema).max(20, "Demasiadas personas") }) },
+    async (tx, data, log) => {
+      const brand = await one(tx.select().from(t.brands).where(eq(t.brands.id, data.brandId)), "No existe esa marca");
+      const teamIds = [...new Set(data.teamIds)];
+      const before = await tx
+        .select({ teamId: t.brandOwners.teamId })
+        .from(t.brandOwners)
+        .where(and(eq(t.brandOwners.brandId, brand.id), eq(t.brandOwners.service, data.service)));
+      const kept = new Set(before.map((owner) => owner.teamId));
+      // Quien ya estaba puede seguir aunque esté inactivo; a alguien nuevo solo si está activo.
+      const people = [];
+      for (const teamId of teamIds) {
+        people.push(kept.has(teamId) ? await one(tx.select().from(t.team).where(eq(t.team.id, teamId)), "No existe esa persona") : await activeTeamMember(tx, teamId));
+      }
+      await tx.delete(t.brandOwners).where(and(eq(t.brandOwners.brandId, brand.id), eq(t.brandOwners.service, data.service)));
+      if (people.length) {
+        await tx.insert(t.brandOwners).values(people.map((person, position) => ({ brandId: brand.id, service: data.service, teamId: person.id, position })));
+      }
+      const label = SERVICE_LABEL[data.service];
+      const summary = people.length
+        ? `${actor.name} puso a ${people.map((person) => person.name).join(", ")} a cargo de ${label} en ${brand.name}${people.length > 1 ? ` (principal: ${people[0]!.name})` : ""}`
+        : `${actor.name} dejó sin responsable ${label} en ${brand.name}`;
+      await log("brand.owner", summary, brand.clientId);
+      return null;
+    },
+  );
 
 // --- Decisiones ---
 
@@ -383,7 +401,9 @@ export const updateItem = (db: Db, actor: Actor, input: unknown) =>
         const [owner] = await tx
           .select({ teamId: t.brandOwners.teamId })
           .from(t.brandOwners)
-          .where(and(eq(t.brandOwners.brandId, next.brandId), eq(t.brandOwners.service, next.service)));
+          .where(and(eq(t.brandOwners.brandId, next.brandId), eq(t.brandOwners.service, next.service)))
+          .orderBy(asc(t.brandOwners.position))
+          .limit(1);
         next.assigneeId = owner?.teamId ?? null;
       }
       if (next.kind === "decision") next.assigneeId = null;

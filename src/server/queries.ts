@@ -57,7 +57,7 @@ export async function clientDetail(db: Db, clientId: string) {
   const brands = await db.select().from(t.brands).where(eq(t.brands.clientId, clientId)).orderBy(asc(t.brands.name));
   const brandIds = brands.map((brand) => brand.id);
   const [owners, decisions, tasks, history] = await Promise.all([
-    brandIds.length ? db.select().from(t.brandOwners).where(inArray(t.brandOwners.brandId, brandIds)) : Promise.resolve([]),
+    brandIds.length ? db.select().from(t.brandOwners).where(inArray(t.brandOwners.brandId, brandIds)).orderBy(asc(t.brandOwners.position)) : Promise.resolve([]),
     db
       .select({ id: t.decisions.id, title: t.decisions.title, detail: t.decisions.detail, decidedOn: t.decisions.decidedOn, brandName: t.brands.name, fromCapture: sql<boolean>`${t.decisions.captureItemId} is not null` })
       .from(t.decisions)

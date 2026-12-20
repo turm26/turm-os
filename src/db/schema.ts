@@ -111,8 +111,10 @@ export const brandOwners = pgTable(
     teamId: uuid("team_id")
       .notNull()
       .references(() => team.id, { onDelete: "cascade" }),
+    /** Orden dentro del servicio: el 0 es el principal, el que se sugiere en cada tarea. */
+    position: integer("position").notNull().default(0),
   },
-  (table) => [primaryKey({ columns: [table.brandId, table.service] })],
+  (table) => [primaryKey({ columns: [table.brandId, table.service, table.teamId] })],
 );
 
 // --- Captura con IA ---

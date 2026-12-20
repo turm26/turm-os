@@ -22,7 +22,7 @@ async function setup() {
   const clientId = must(await ops.createClient(db, actor, { name: "Grupo Sur", domains: "grupo-sur.com, @sur.com.ar", contact: "", notes: "" })).clientId;
   const hogar = must(await ops.createBrand(db, actor, { clientId, name: "Sur Hogar", tableroKey: "hog" })).brandId;
   const autos = must(await ops.createBrand(db, actor, { clientId, name: "Sur Autos", tableroKey: "AUT" })).brandId;
-  must(await ops.setBrandOwner(db, actor, { brandId: hogar, service: "meta_ads", teamId: agus }));
+  must(await ops.setBrandOwners(db, actor, { brandId: hogar, service: "meta_ads", teamIds: [agus] }));
   return { agus, vale, clientId, hogar, autos };
 }
 

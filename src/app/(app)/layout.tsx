@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { LogoutButton } from "@/components/forms";
+import { TurmLogo } from "@/components/logo";
 import { Nav } from "@/components/nav";
 import { getDb } from "@/db/client";
 import { dashboard } from "@/server/queries";
@@ -27,7 +28,10 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
     <div className="shell">
       <nav className="rail" aria-label="Secciones">
         <div className="brand">
-          Turm <span>OS</span>
+          <TurmLogo onDark />
+          <div>
+            Turm <span>OS</span>
+          </div>
         </div>
         <Nav links={links} />
         <div className="who">

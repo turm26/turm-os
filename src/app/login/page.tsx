@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { LoginForm } from "@/components/forms";
+import { TurmLogo } from "@/components/logo";
 import { safeNextPath } from "@/domain/request-guard";
 import { currentUser } from "@/server/session";
 
@@ -14,8 +15,11 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
   return (
     <main className="login">
       <div className="art">
-        <div className="brand">
-          Turm <span>OS</span>
+        <div className="brand" style={{ fontSize: 30 }}>
+          <TurmLogo onDark className="login-logo" />
+          <div>
+            Turm <span>OS</span>
+          </div>
         </div>
         <p>
           Lo que Turm sabe y acuerda con cada cliente, <span>en un solo lugar.</span>
@@ -23,6 +27,7 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
       </div>
       <div className="form">
         <div className="card stack">
+          <TurmLogo className="mobile-logo" />
           <h1>Entrar</h1>
           <LoginForm next={target} />
           <p className="faint">Acceso solo para las personas habilitadas. Si olvidaste tu contraseña, pedile una temporal al propietario.</p>

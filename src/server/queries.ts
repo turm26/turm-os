@@ -80,12 +80,13 @@ export async function clientDetail(db: Db, clientId: string) {
 
 /** Opciones para los selectores: clientes con sus marcas y el equipo activo. */
 export async function pickers(db: Db) {
-  const [clients, brands, team] = await Promise.all([
+  const [clients, brands, team, services] = await Promise.all([
     db.select({ id: t.clients.id, name: t.clients.name }).from(t.clients).where(eq(t.clients.active, true)).orderBy(asc(t.clients.name)),
     db.select({ id: t.brands.id, name: t.brands.name, clientId: t.brands.clientId, tableroKey: t.brands.tableroKey }).from(t.brands).orderBy(asc(t.brands.name)),
     db.select({ id: t.team.id, name: t.team.name }).from(t.team).where(eq(t.team.active, true)).orderBy(asc(t.team.name)),
+    serviceList(db),
   ]);
-  return { clients, brands, team };
+  return { clients, brands, team, services };
 }
 export type Pickers = Awaited<ReturnType<typeof pickers>>;
 
@@ -164,6 +165,14 @@ export async function tasksForTablero(db: Db) {
       .limit(20),
   ]);
   return { pending, loaded };
+}
+
+/** Todos los servicios, activos primero y en su orden. «Otro» queda al final. */
+export async function serviceList(db: Db) {
+  return db
+    .select({ key: t.services.key, name: t.services.name, active: t.services.active })
+    .from(t.services)
+    .orderBy(desc(t.services.active), asc(t.services.position), asc(t.services.name));
 }
 
 export async function teamList(db: Db) {

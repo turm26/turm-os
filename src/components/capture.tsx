@@ -1,7 +1,6 @@
 "use client";
 
 import { useState } from "react";
-import { SERVICES, SERVICE_LABEL } from "@/domain/text";
 import type { Pickers } from "@/server/queries";
 import { CopyButton, OpButton, OpForm, SaveSelect, useOp } from "./kit";
 
@@ -51,7 +50,7 @@ export function ProposalCard({ item, pickers }: { item: Item; pickers: Pickers }
   const [showQuote, setShowQuote] = useState(false);
   const input = { itemId: item.id };
   const brands = pickers.brands.filter((brand) => brand.clientId === item.clientId).map((brand) => ({ id: brand.id, name: brand.tableroKey ? `${brand.name} (${brand.tableroKey})` : brand.name }));
-  const services = SERVICES.map((service) => ({ id: service, name: SERVICE_LABEL[service] }));
+  const services = pickers.services.filter((service) => service.active || service.key === item.service).map((service) => ({ id: service.key, name: service.name }));
   const missing =
     !item.clientId ? "Falta el cliente" : item.kind === "task" && !item.brandId ? "Falta la marca" : item.kind === "task" && !item.assigneeId ? "Falta el responsable" : null;
 

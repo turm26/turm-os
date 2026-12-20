@@ -98,7 +98,15 @@ export const brands = pgTable(
   (table) => [uniqueIndex("brands_client_name_idx").on(table.clientId, table.name)],
 );
 
-export const service = pgEnum("service", ["google_ads", "meta_ads", "seo", "geo", "email", "social", "video_ai", "web", "other"]);
+/** Servicios de Turm. El propietario los crea, renombra y desactiva; no se borran, para no perder historia. */
+export const services = pgTable("services", {
+  /** Clave fija que no cambia al renombrar (por ejemplo google_ads). */
+  key: text("key").primaryKey(),
+  name: text("name").notNull().unique(),
+  active: boolean("active").notNull().default(true),
+  position: integer("position").notNull().default(0),
+  createdAt: createdAt(),
+});
 
 /** Quién se ocupa de cada servicio de una marca: de acá sale el responsable sugerido. */
 export const brandOwners = pgTable(
@@ -107,7 +115,9 @@ export const brandOwners = pgTable(
     brandId: uuid("brand_id")
       .notNull()
       .references(() => brands.id, { onDelete: "cascade" }),
-    service: service("service").notNull(),
+    service: text("service")
+      .notNull()
+      .references(() => services.key, { onUpdate: "cascade" }),
     teamId: uuid("team_id")
       .notNull()
       .references(() => team.id, { onDelete: "cascade" }),
@@ -165,7 +175,7 @@ export const captureItems = pgTable(
     quote: text("quote").notNull().default(""),
     clientId: uuid("client_id").references(() => clients.id, { onDelete: "set null" }),
     brandId: uuid("brand_id").references(() => brands.id, { onDelete: "set null" }),
-    service: service("service"),
+    service: text("service").references(() => services.key, { onUpdate: "cascade" }),
     assigneeId: uuid("assignee_id").references(() => team.id, { onDelete: "set null" }),
     dueDate: date("due_date"),
     state: captureItemState("state").notNull().default("proposed"),

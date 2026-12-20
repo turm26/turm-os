@@ -8,18 +8,20 @@ import { recordExtraction } from "./ops";
 
 /** Lo que la IA necesita saber: clientes activos con sus marcas y responsables, y el equipo. */
 export async function extractionContext(db: Db, fixedClientId: string | null, fixedBrandId: string | null = null): Promise<ExtractionContext> {
-  const [clients, brands, owners, team] = await Promise.all([
+  const [clients, brands, owners, team, services] = await Promise.all([
     db.select({ id: t.clients.id, name: t.clients.name, active: t.clients.active }).from(t.clients).orderBy(asc(t.clients.name)),
     db.select({ id: t.brands.id, name: t.brands.name, clientId: t.brands.clientId }).from(t.brands).orderBy(asc(t.brands.name)),
     // Del último al primero: al armar el mapa por servicio, gana el principal (posición 0).
     db.select().from(t.brandOwners).orderBy(desc(t.brandOwners.position)),
     db.select({ id: t.team.id, name: t.team.name }).from(t.team).where(eq(t.team.active, true)).orderBy(asc(t.team.name)),
+    db.select({ key: t.services.key, name: t.services.name }).from(t.services).where(eq(t.services.active, true)).orderBy(asc(t.services.position), asc(t.services.name)),
   ]);
   return {
     today: todayInZone(),
     fixedClientId,
     fixedBrandId,
     team,
+    services,
     clients: clients
       .filter((client) => client.active || client.id === fixedClientId)
       .map((client) => ({

@@ -91,7 +91,7 @@ export default async function ClientPage({ params }: { params: Promise<{ id: str
           <div className="stack">
             {brands.length === 0 && <div className="empty">Este cliente no tiene marcas. Sumá al menos una para poder mandarle tareas al Tablero.</div>}
             {brands.map((brand) => (
-              <BrandEditor key={brand.id} brand={brand} team={options.team} otherClients={options.clients.filter((other) => other.id !== client.id)} />
+              <BrandEditor key={brand.id} brand={brand} team={options.team} otherClients={options.clients.filter((other) => other.id !== client.id)} services={options.services} />
             ))}
             <div className="card">
               <h3 style={{ marginBottom: 10 }}>Sumar una marca</h3>

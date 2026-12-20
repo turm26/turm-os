@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { SERVICES, SERVICE_LABEL, isIsoDate, type Service } from "./text";
+import { isIsoDate, type Service } from "./text";
 
 /**
  * Captura con IA: lógica pura para pedirle a la IA tareas y decisiones a partir de un texto
@@ -24,7 +24,7 @@ export const extractionSchema = z.object({
         detail: z.string().describe("Contexto útil en una o dos frases; vacío si no hace falta"),
         quote: z.string().describe("Fragmento textual del original que justifica esta propuesta"),
         brand_key: z.string().nullable().describe("Clave de la marca de la lista, o null si no queda claro"),
-        service: z.enum(SERVICES).nullable().describe("Servicio de Turm al que corresponde, o null"),
+        service: z.string().nullable().describe("Clave del servicio de Turm de la lista al que corresponde, o null"),
         assignee_key: z.string().nullable().describe("Clave de la persona de Turm que el texto nombra como responsable, o null"),
         due_date: z.string().nullable().describe("Fecha límite AAAA-MM-DD si el texto la dice o se deduce sin dudas, si no null"),
       }),
@@ -47,6 +47,8 @@ export interface ExtractionContext {
   today: string;
   clients: ContextClient[];
   team: { id: string; name: string }[];
+  /** Servicios activos de Turm (clave y nombre). */
+  services: { key: string; name: string }[];
   /** Cliente ya conocido (elegido al cargar o reconocido por el dominio del remitente). */
   fixedClientId: string | null;
   /** Marca ya conocida (por ejemplo, la de una nota de reunión). */
@@ -129,7 +131,7 @@ export function buildUserPrompt(context: ExtractionContext, capture: CaptureText
     })
     .join("\n");
   const team = context.team.map((person, index) => `- P${index + 1}: ${person.name}`).join("\n");
-  const services = SERVICES.map((value) => `${value} (${SERVICE_LABEL[value]})`).join(", ");
+  const services = context.services.map((service) => `${service.key} (${service.name})`).join(", ") || "(ninguno)";
   const body = redactSecrets(capture.body).slice(0, MAX_CAPTURE_CHARS);
   return [
     `Fecha de hoy: ${context.today}`,
@@ -192,7 +194,7 @@ export function toProposals(output: ExtractionOutput, context: ExtractionContext
     if (!brand && client?.brands.length === 1) brand = client.brands[0]!;
     const itemClientId = clientId ?? (named ? named.clientId : null);
 
-    const service = item.service ?? null;
+    const service = item.service && context.services.some((known) => known.key === item.service) ? item.service : null;
     const named_assignee = keys.personByKey.get(norm(item.assignee_key)) ?? null;
     const suggested = brand && service ? (brand.owners[service] ?? null) : null;
 

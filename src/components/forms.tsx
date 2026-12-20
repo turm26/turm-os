@@ -2,7 +2,6 @@
 
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
-import { SERVICES, SERVICE_LABEL } from "@/domain/text";
 import { changePasswordAction, logInAction, logOutAction } from "@/server/actions";
 import { OpButton, OpForm, useOp } from "./kit";
 
@@ -214,10 +213,12 @@ export function BrandEditor({
   brand,
   team,
   otherClients,
+  services,
 }: {
   brand: { id: string; name: string; tableroKey: string; notes: string; owners: Owner[] };
   team: { id: string; name: string }[];
   otherClients: { id: string; name: string }[];
+  services: { key: string; name: string; active: boolean }[];
 }) {
   const [editing, setEditing] = useState(false);
   const ownersOf = (service: string) => brand.owners.filter((owner) => owner.service === service).map((owner) => owner.teamId);
@@ -273,8 +274,17 @@ export function BrandEditor({
       <div>
         <p className="faint">Quién se ocupa de cada servicio. Puede haber varias personas: la primera es la principal y es la que se sugiere en cada tarea.</p>
         <div className="fields">
-          {SERVICES.filter((service) => service !== "other").map((service) => (
-            <ServiceOwners key={service} brandId={brand.id} service={service} label={SERVICE_LABEL[service]} owners={ownersOf(service)} team={team} />
+          {services
+            .filter((service) => service.key !== "other" && (service.active || ownersOf(service.key).length > 0))
+            .map((service) => (
+              <ServiceOwners
+                key={service.key}
+                brandId={brand.id}
+                service={service.key}
+                label={service.active ? service.name : `${service.name} (desactivado)`}
+                owners={ownersOf(service.key)}
+                team={service.active ? team : []}
+              />
           ))}
         </div>
       </div>

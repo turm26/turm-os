@@ -1,0 +1,16 @@
+node_modules/
+.next/
+dist/
+next-env.d.ts
+*.tsbuildinfo
+
+# Secretos: solo se versiona .env.example
+.env
+.env.*
+!.env.example
+
+# Datos y copias de seguridad
+data/
+*.dump
+
+.tmp/

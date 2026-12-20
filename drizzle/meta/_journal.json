@@ -15,6 +15,13 @@
       "when": 1797774083669,
       "tag": "0001_notes",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1797785094816,
+      "tag": "0002_varios_responsables",
+      "breakpoints": true
     }
   ]
 }

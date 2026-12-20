@@ -1,4 +1,4 @@
-import { and, asc, eq, lte, sql } from "drizzle-orm";
+import { and, asc, desc, eq, lte, sql } from "drizzle-orm";
 import type { Db } from "@/db/client";
 import * as t from "@/db/schema";
 import { toProposals, type ExtractionContext } from "@/domain/capture";
@@ -11,7 +11,8 @@ export async function extractionContext(db: Db, fixedClientId: string | null, fi
   const [clients, brands, owners, team] = await Promise.all([
     db.select({ id: t.clients.id, name: t.clients.name, active: t.clients.active }).from(t.clients).orderBy(asc(t.clients.name)),
     db.select({ id: t.brands.id, name: t.brands.name, clientId: t.brands.clientId }).from(t.brands).orderBy(asc(t.brands.name)),
-    db.select().from(t.brandOwners),
+    // Del último al primero: al armar el mapa por servicio, gana el principal (posición 0).
+    db.select().from(t.brandOwners).orderBy(desc(t.brandOwners.position)),
     db.select({ id: t.team.id, name: t.team.name }).from(t.team).where(eq(t.team.active, true)).orderBy(asc(t.team.name)),
   ]);
   return {

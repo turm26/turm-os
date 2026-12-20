@@ -1,6 +1,7 @@
 import { eq } from "drizzle-orm";
 import { beforeEach, describe, expect, it } from "vitest";
 import * as t from "@/db/schema";
+import { extractionContext } from "@/server/capture";
 import * as ops from "@/server/ops";
 import { freshWorld, must } from "../helpers/world";
 
@@ -41,5 +42,29 @@ describe("mover marcas y borrar clientes", () => {
     const [entry] = await db.select().from(t.activity).where(eq(t.activity.action, "client.delete"));
     expect(entry?.summary).toContain("borró el cliente PHILCO y sus marcas PHILCO");
     expect(await ops.deleteClient(db, ownerActor, { clientId })).toMatchObject({ ok: false });
+  });
+});
+
+describe("varios responsables por servicio", () => {
+  it("guarda varias personas en orden y sugiere a la principal", async () => {
+    const { db, memberActor: actor } = world;
+    const agus = must(await ops.createTeamMember(db, actor, { name: "Agustín", email: "" })).teamId;
+    const vale = must(await ops.createTeamMember(db, actor, { name: "Valentina", email: "" })).teamId;
+    const clientId = must(await ops.createClient(db, actor, { name: "Newsan" })).clientId;
+    const brandId = must(await ops.createBrand(db, actor, { clientId, name: "PHILCO" })).brandId;
+    const principal = async () => (await extractionContext(db, null)).clients[0]!.brands[0]!.owners.meta_ads;
+
+    must(await ops.setBrandOwners(db, actor, { brandId, service: "meta_ads", teamIds: [vale, agus, vale] }));
+    const rows = await db.select().from(t.brandOwners).where(eq(t.brandOwners.brandId, brandId));
+    expect(rows.sort((a, b) => a.position - b.position).map((row) => row.teamId)).toEqual([vale, agus]);
+    expect(await principal()).toBe(vale);
+
+    must(await ops.setBrandOwners(db, actor, { brandId, service: "meta_ads", teamIds: [agus, vale] }));
+    expect(await principal()).toBe(agus);
+
+    must(await ops.setBrandOwners(db, actor, { brandId, service: "meta_ads", teamIds: [] }));
+    expect(await principal()).toBeUndefined();
+    const [entry] = await db.select().from(t.activity).where(eq(t.activity.summary, `${actor.name} puso a Valentina, Agustín a cargo de Meta Ads en PHILCO (principal: Valentina)`));
+    expect(entry).toBeDefined();
   });
 });

@@ -4,7 +4,7 @@ import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 import { SERVICES, SERVICE_LABEL } from "@/domain/text";
 import { changePasswordAction, logInAction, logOutAction } from "@/server/actions";
-import { OpButton, OpForm, SaveSelect, useOp } from "./kit";
+import { OpButton, OpForm, useOp } from "./kit";
 
 const OFFLINE = { ok: false as const, message: "No hay conexión con el servidor. Probá de nuevo." };
 
@@ -220,7 +220,7 @@ export function BrandEditor({
   otherClients: { id: string; name: string }[];
 }) {
   const [editing, setEditing] = useState(false);
-  const ownerOf = (service: string) => brand.owners.find((owner) => owner.service === service)?.teamId ?? null;
+  const ownersOf = (service: string) => brand.owners.filter((owner) => owner.service === service).map((owner) => owner.teamId);
   return (
     <div className="card stack">
       <div className="row between">
@@ -271,10 +271,10 @@ export function BrandEditor({
         </OpForm>
       )}
       <div>
-        <p className="faint">Quién se ocupa de cada servicio. De acá sale el responsable que se sugiere para cada tarea.</p>
+        <p className="faint">Quién se ocupa de cada servicio. Puede haber varias personas: la primera es la principal y es la que se sugiere en cada tarea.</p>
         <div className="fields">
           {SERVICES.filter((service) => service !== "other").map((service) => (
-            <SaveSelect key={service} op="setBrandOwner" input={{ brandId: brand.id, service }} field="teamId" value={ownerOf(service)} options={team} empty="No contratado" label={SERVICE_LABEL[service]} />
+            <ServiceOwners key={service} brandId={brand.id} service={service} label={SERVICE_LABEL[service]} owners={ownersOf(service)} team={team} />
           ))}
         </div>
       </div>
@@ -301,6 +301,50 @@ export function DeleteClientButton({ client, brands }: { client: { id: string; n
     >
       {pending ? "…" : "Borrar cliente"}
     </button>
+  );
+}
+
+/** Personas a cargo de un servicio, en orden. La primera es la principal. Guarda al cambiar. */
+function ServiceOwners({ brandId, service, label, owners, team }: { brandId: string; service: string; label: string; owners: string[]; team: { id: string; name: string }[] }) {
+  const { pending, call } = useOp();
+  const save = (teamIds: string[]) => call("setBrandOwners", { brandId, service, teamIds }, "Responsables guardados");
+  const nameOf = (teamId: string) => team.find((person) => person.id === teamId)?.name ?? "Persona inactiva";
+  const available = team.filter((person) => !owners.includes(person.id));
+  return (
+    <div className="stack" style={{ gap: 4 }}>
+      <span>{label}</span>
+      {owners.length === 0 && <span className="faint">No contratado</span>}
+      {owners.map((teamId, index) => (
+        <div key={teamId} className="row" style={{ gap: 6 }}>
+          <span className={index === 0 ? "pill" : "pill gray"}>{nameOf(teamId)}{index === 0 && owners.length > 1 ? " · principal" : ""}</span>
+          {index > 0 && (
+            <button type="button" className="ghost" disabled={pending} title="Hacer principal" onClick={() => save([teamId, ...owners.filter((id) => id !== teamId)])}>
+              Principal
+            </button>
+          )}
+          <button type="button" className="ghost" disabled={pending} title="Quitar" aria-label={`Quitar a ${nameOf(teamId)}`} onClick={() => save(owners.filter((id) => id !== teamId))}>
+            ×
+          </button>
+        </div>
+      ))}
+      {available.length > 0 && (
+        <select
+          value=""
+          disabled={pending}
+          aria-label={`Sumar persona a ${label}`}
+          onChange={(event) => {
+            if (event.target.value) save([...owners, event.target.value]);
+          }}
+        >
+          <option value="">{owners.length ? "+ Sumar otra persona" : "+ Elegir responsable"}</option>
+          {available.map((person) => (
+            <option key={person.id} value={person.id}>
+              {person.name}
+            </option>
+          ))}
+        </select>
+      )}
+    </div>
   );
 }
 

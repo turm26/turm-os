@@ -1,27 +1,27 @@
 @import "@fontsource-variable/schibsted-grotesk/wght.css";
 
 /*
- * Turm OS: grafito (los grises del logo) y el violeta de la marca Turm.
- * A propósito distinto del Tablero, que usa negro y amarillo, para que nunca se confundan.
+ * Turm OS: azul petróleo con acento ámbar (elegida por Lucas, 20/12/2026).
+ * Distinta del Tablero, que usa negro y amarillo, para que no se confundan.
  */
 :root {
-  --bg: #f5f5f7;
+  --bg: #f3f6f8;
   --sheet: #ffffff;
-  --ink: #18181b;
-  --soft: #52525b;
-  --faint: #71717a;
-  --rule: #e0e0e6;
-  --field: #c9c9d2;
-  --th: #fafafb;
-  --primary: #3a3590;
+  --ink: #0d1f2a;
+  --soft: #4a5d68;
+  --faint: #6a7d88;
+  --rule: #d6e0e6;
+  --field: #c3d0d8;
+  --th: #f8fafb;
+  --primary: #1b6b8a;
   --primary-ink: #ffffff;
-  --primary-soft: #ecebf7;
-  --rail: #1f1f22;
-  --rail-ink: #f2f2f3;
-  --rail-soft: #a1a1aa;
-  --rail-accent: #b9b4ff;
-  --focus: #8b85e0;
-  --decision: #0f7a55;
+  --primary-soft: #e2f0f5;
+  --rail: #0e2a3a;
+  --rail-ink: #eaf3f7;
+  --rail-soft: #9fb7c3;
+  --rail-accent: #f2b84b;
+  --focus: #f2b84b;
+  --decision: #6a5acd;
   --coral: #e5533d;
   --coral-soft: #fde8e4;
   --amber-soft: #fff4d6;

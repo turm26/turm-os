@@ -1,7 +1,7 @@
 /** Logo de Turm (la T de bloques). Sobre fondo oscuro, las caras se invierten a claro. */
 export function TurmLogo({ onDark = false, className }: { onDark?: boolean; className?: string }) {
   const front = onDark ? "#ffffff" : "#262626";
-  const side = onDark ? "#9a9aa3" : "#5a5a5a";
+  const side = onDark ? "#9fb7c3" : "#5a5a5a";
   return (
     <svg className={className} viewBox="0 0 398 441" role="img" aria-label="Turm">
       <g fill={front}>

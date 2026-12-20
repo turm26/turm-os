@@ -319,7 +319,7 @@ export const updateItem = (db: Db, actor: Actor, input: unknown) =>
         itemId: uuidSchema,
         kind: z.enum(["task", "decision"]).optional(),
         title: requiredText("el título", 300).optional(),
-        detail: optionalText(2000).optional(),
+        detail: z.string().trim().max(2000, "El texto es demasiado largo").optional(),
         clientId: optionalUuid.optional(),
         brandId: optionalUuid.optional(),
         service: serviceSchema.optional(),
@@ -417,4 +417,70 @@ export const setLoaded = (db: Db, actor: Actor, input: unknown) =>
     const what = items.length === 1 ? `«${items[0]!.title}»` : `${items.length} tareas`;
     await log(data.loaded ? "item.loaded" : "item.unloaded", data.loaded ? `${actor.name} pasó ${what} al Tablero` : `${actor.name} volvió a poner ${what} como pendiente de pasar al Tablero`, items[0]!.clientId);
     return { updated: items.length };
+  });
+
+// --- Notas de reuniones presenciales ---
+
+const noteFields = {
+  title: requiredText("el título", 200),
+  meetingDate: z.iso.date("Fecha inválida"),
+  attendees: optionalText(500),
+  brandId: optionalUuid.default(null),
+};
+
+export const createNote = (db: Db, actor: Actor, input: unknown) =>
+  perform(db, actor, { input, schema: z.object({ clientId: uuidSchema, ...noteFields }) }, async (tx, data, log) => {
+    const name = await clientName(tx, data.clientId);
+    if (data.brandId) await brandOfClient(tx, data.brandId, data.clientId);
+    const [note] = await tx.insert(t.notes).values({ ...data, createdById: actor.id }).returning({ id: t.notes.id });
+    await log("note.create", `${actor.name} abrió una nota de reunión con ${name}: ${data.title}`, data.clientId);
+    return { noteId: note!.id };
+  });
+
+/** Guardado automático mientras se escribe: no deja registro en cada tecla. */
+export const updateNote = (db: Db, actor: Actor, input: unknown) =>
+  perform(
+    db,
+    actor,
+    {
+      input,
+      schema: z.object({
+        noteId: uuidSchema,
+        title: noteFields.title.optional(),
+        meetingDate: noteFields.meetingDate.optional(),
+        attendees: z.string().trim().max(500, "El texto es demasiado largo").optional(),
+        brandId: optionalUuid.optional(),
+        body: z.string().max(MAX_CAPTURE_CHARS, "La nota es demasiado larga: dividila en dos").optional(),
+      }),
+    },
+    async (tx, data) => {
+      const note = await one(tx.select().from(t.notes).where(eq(t.notes.id, data.noteId)), "No existe esa nota");
+      if (data.brandId) await brandOfClient(tx, data.brandId, note.clientId);
+      const { noteId, ...fields } = data;
+      await tx.update(t.notes).set({ ...fields, updatedAt: new Date() }).where(eq(t.notes.id, noteId));
+      return { savedAt: new Date().toISOString() };
+    },
+  );
+
+/** Manda la nota a la Captura: la IA propone tareas y decisiones como con cualquier texto. */
+export const processNote = (db: Db, actor: Actor, input: unknown) =>
+  perform(db, actor, { input, schema: z.object({ noteId: uuidSchema }) }, async (tx, data, log) => {
+    const note = await one(tx.select().from(t.notes).where(eq(t.notes.id, data.noteId)), "No existe esa nota");
+    if (note.body.trim().length < 20) throw new UserError("La nota está casi vacía: escribí lo que se habló antes de procesarla");
+    const body = [note.attendees ? `Participantes: ${note.attendees}` : null, `Fecha de la reunión: ${note.meetingDate}`, "", note.body].filter((line) => line !== null).join("\n");
+    const [capture] = await tx
+      .insert(t.captures)
+      .values({ source: "note", subject: note.title, body, clientId: note.clientId, brandId: note.brandId, createdById: actor.id })
+      .returning({ id: t.captures.id });
+    await tx.update(t.notes).set({ captureId: capture!.id, processedAt: new Date() }).where(eq(t.notes.id, note.id));
+    await log("note.process", `${actor.name} mandó a la IA la nota «${note.title}»`, note.clientId);
+    return { captureId: capture!.id };
+  });
+
+export const deleteNote = (db: Db, actor: Actor, input: unknown) =>
+  perform(db, actor, { input, schema: z.object({ noteId: uuidSchema }) }, async (tx, data, log) => {
+    const note = await one(tx.select().from(t.notes).where(eq(t.notes.id, data.noteId)), "No existe esa nota");
+    await tx.delete(t.notes).where(eq(t.notes.id, note.id));
+    await log("note.delete", `${actor.name} borró la nota «${note.title}»`, note.clientId);
+    return null;
   });

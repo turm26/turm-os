@@ -98,7 +98,7 @@ describe("captura", () => {
     const { extractor, seen } = fakeExtractor(() => ({
       client_key: null,
       items: [
-        { kind: "task", title: "Subir anuncios de verano", detail: "", quote: "subí los anuncios", brand_key: "C1M2", service: "meta_ads", assignee_key: null, due_date: "2026-12-23" },
+        { kind: "task", title: "Subir anuncios de verano", detail: "Usar piezas nuevas", quote: "subí los anuncios", brand_key: "C1M2", service: "meta_ads", assignee_key: null, due_date: "2026-12-23" },
         { kind: "task", title: "Revisar keywords", detail: "", quote: "", brand_key: null, service: "google_ads", assignee_key: null, due_date: null },
         { kind: "decision", title: "Se pausa Google en enero", detail: "", quote: "pausamos Google", brand_key: null, service: "google_ads", assignee_key: null, due_date: null },
       ],
@@ -118,6 +118,10 @@ describe("captura", () => {
     must(await ops.updateItem(db, actor, { itemId: second!.id, brandId: autos }));
     expect(await ops.approveItem(db, actor, { itemId: second!.id })).toEqual({ ok: false, message: "Elegí quién se hace cargo de la tarea" });
     must(await ops.updateItem(db, actor, { itemId: second!.id, assigneeId: vale }));
+    // Editar un campo no borra los demás.
+    must(await ops.updateItem(db, actor, { itemId: first!.id, title: "Subir anuncios de verano" }));
+    const [kept] = await db.select().from(t.captureItems).where(eq(t.captureItems.id, first!.id));
+    expect(kept).toMatchObject({ detail: "Usar piezas nuevas", dueDate: "2026-12-23", assigneeId: agus });
 
     must(await ops.approveItem(db, actor, { itemId: first!.id }));
     must(await ops.approveItem(db, actor, { itemId: second!.id }));

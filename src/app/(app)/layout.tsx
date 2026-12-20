@@ -13,6 +13,7 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
   const stats = await dashboard(getDb());
   const links = [
     { href: "/", label: "Inicio" },
+    { href: "/reuniones", label: "Reuniones" },
     { href: "/captura", label: "Captura", count: stats.proposed },
     { href: "/tablero", label: "Para el Tablero", count: stats.toLoad },
     { href: "/clientes", label: "Clientes", sep: true },

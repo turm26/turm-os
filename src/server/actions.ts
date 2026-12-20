@@ -33,6 +33,10 @@ const WEB_OPS = {
   approveItem: ops.approveItem,
   discardItems: ops.discardItems,
   setLoaded: ops.setLoaded,
+  createNote: ops.createNote,
+  updateNote: ops.updateNote,
+  processNote: ops.processNote,
+  deleteNote: ops.deleteNote,
 } as const;
 export type OpName = keyof typeof WEB_OPS;
 type OpValue<N extends OpName> = Awaited<ReturnType<(typeof WEB_OPS)[N]>> extends Result<infer V> ? V : never;

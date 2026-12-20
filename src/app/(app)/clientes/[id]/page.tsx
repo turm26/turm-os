@@ -6,7 +6,7 @@ import { BrandEditor, ClientFields } from "@/components/forms";
 import { OpButton, OpForm } from "@/components/kit";
 import { getDb } from "@/db/client";
 import { formatDate, formatDateTime, todayInZone } from "@/domain/text";
-import { clientDetail, pickers } from "@/server/queries";
+import { clientDetail, noteList, pickers } from "@/server/queries";
 
 export const metadata: Metadata = { title: "Ficha de cliente · Turm OS" };
 
@@ -14,7 +14,7 @@ export default async function ClientPage({ params }: { params: Promise<{ id: str
   const { id } = await params;
   if (!z.uuid().safeParse(id).success) notFound();
   const db = getDb();
-  const [detail, options] = await Promise.all([clientDetail(db, id), pickers(db)]);
+  const [detail, options, notes] = await Promise.all([clientDetail(db, id), pickers(db), noteList(db, id)]);
   if (!detail) notFound();
   const { client, brands, decisions, tasks, history } = detail;
   return (
@@ -110,6 +110,27 @@ export default async function ClientPage({ params }: { params: Promise<{ id: str
           </div>
         </section>
       </div>
+
+      <section>
+        <div className="row between" style={{ marginBottom: 12 }}>
+          <h2>Reuniones</h2>
+          <Link className="button ghost" href={`/reuniones?cliente=${client.id}`}>
+            Nueva reunión
+          </Link>
+        </div>
+        {notes.length === 0 ? (
+          <div className="empty">Sin notas de reuniones.</div>
+        ) : (
+          <ul className="stack" style={{ listStyle: "none", padding: 0, gap: 6 }}>
+            {notes.map((note) => (
+              <li key={note.id}>
+                <span className="faint">{formatDate(note.meetingDate)}</span> <Link href={`/reuniones/${note.id}`}>{note.title}</Link>
+                {note.brandName && <span className="faint"> · {note.brandName}</span>} {!note.processedAt && <span className="pill amber">Sin procesar</span>}
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
 
       <section>
         <h2>Tareas aprobadas</h2>

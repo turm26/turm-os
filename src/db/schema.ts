@@ -117,7 +117,7 @@ export const brandOwners = pgTable(
 
 // --- Captura con IA ---
 
-export const captureSource = pgEnum("capture_source", ["manual", "gmail", "meet"]);
+export const captureSource = pgEnum("capture_source", ["manual", "gmail", "meet", "note"]);
 export const captureState = pgEnum("capture_state", ["pending", "done", "failed", "discarded"]);
 export const captureItemKind = pgEnum("capture_item_kind", ["task", "decision"]);
 export const captureItemState = pgEnum("capture_item_state", ["proposed", "approved", "discarded"]);
@@ -134,6 +134,8 @@ export const captures = pgTable(
     externalId: text("external_id").unique(),
     /** Cliente elegido o reconocido antes de pasar por la IA. */
     clientId: uuid("client_id").references(() => clients.id, { onDelete: "set null" }),
+    /** Marca elegida de antemano (por ejemplo, en una nota de reunión). */
+    brandId: uuid("brand_id").references(() => brands.id, { onDelete: "set null" }),
     state: captureState("state").notNull().default("pending"),
     attempts: integer("attempts").notNull().default(0),
     nextAttemptAt: timestamp("next_attempt_at", { withTimezone: true }).notNull().defaultNow(),
@@ -196,4 +198,30 @@ export const decisions = pgTable(
     createdAt: createdAt(),
   },
   (table) => [index("decisions_client_idx").on(table.clientId, table.decidedOn)],
+);
+
+// --- Notas de reuniones presenciales ---
+
+/** Lo que se anota durante una reunión. Al procesarla pasa por la Captura como cualquier texto. */
+export const notes = pgTable(
+  "notes",
+  {
+    id: id(),
+    clientId: uuid("client_id")
+      .notNull()
+      .references(() => clients.id, { onDelete: "cascade" }),
+    brandId: uuid("brand_id").references(() => brands.id, { onDelete: "set null" }),
+    title: text("title").notNull(),
+    meetingDate: date("meeting_date").notNull(),
+    attendees: text("attendees").notNull().default(""),
+    /** Texto con formato simple: # títulos, - viñetas y [ ] casillas. */
+    body: text("body").notNull().default(""),
+    /** Última vez que se mandó a la Captura. */
+    captureId: uuid("capture_id").references(() => captures.id, { onDelete: "set null" }),
+    processedAt: timestamp("processed_at", { withTimezone: true }),
+    createdById: uuid("created_by_id").references(() => users.id, { onDelete: "set null" }),
+    createdAt: createdAt(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [index("notes_client_idx").on(table.clientId, table.meetingDate)],
 );

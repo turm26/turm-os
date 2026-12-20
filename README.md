@@ -12,6 +12,7 @@ La oficina central privada de Turm. Guarda lo que Turm sabe y acuerda con cada c
 | **Clientes** | Un cliente es la empresa que paga. Su ficha guarda los dominios de correo, el contacto, las notas, las decisiones acordadas, las tareas y el historial. |
 | **Marcas** | Lo que el equipo trabaja de cada cliente. Cada marca se vincula con su proyecto del Tablero por la clave (por ejemplo `HOG`) y define quién se ocupa de cada servicio (Google Ads, Meta Ads, SEO, etc.). |
 | **Captura** | Se pegan las notas de una reunión o un mail. La IA propone tareas y decisiones, con cliente, marca, servicio, responsable y fecha. Nada se crea sin aprobación. |
+| **Reuniones** | Anotador para reuniones presenciales: se elige cliente y marca y se escribe libre, estilo Notion (`## ` título, `- ` viñeta, `[] ` casilla), con guardado automático. «Procesar con IA» manda la nota a la Captura; la nota completa queda en la ficha del cliente con fecha y participantes. Sin grabación. |
 | **Para el Tablero** | Las tareas aprobadas, agrupadas por responsable, con el texto listo para copiar al proyecto del Tablero. |
 | **Equipo** | Las personas que pueden quedar a cargo de una tarea. No necesitan entrar a Turm OS. |
 | **Accesos** y **Registro de cambios** | Solo para el propietario: quién entra, y quién hizo qué y cuándo. |

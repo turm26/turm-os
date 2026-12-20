@@ -7,7 +7,7 @@ import type { Extractor } from "./capture-ai";
 import { recordExtraction } from "./ops";
 
 /** Lo que la IA necesita saber: clientes activos con sus marcas y responsables, y el equipo. */
-export async function extractionContext(db: Db, fixedClientId: string | null): Promise<ExtractionContext> {
+export async function extractionContext(db: Db, fixedClientId: string | null, fixedBrandId: string | null = null): Promise<ExtractionContext> {
   const [clients, brands, owners, team] = await Promise.all([
     db.select({ id: t.clients.id, name: t.clients.name, active: t.clients.active }).from(t.clients).orderBy(asc(t.clients.name)),
     db.select({ id: t.brands.id, name: t.brands.name, clientId: t.brands.clientId }).from(t.brands).orderBy(asc(t.brands.name)),
@@ -17,6 +17,7 @@ export async function extractionContext(db: Db, fixedClientId: string | null): P
   return {
     today: todayInZone(),
     fixedClientId,
+    fixedBrandId,
     team,
     clients: clients
       .filter((client) => client.active || client.id === fixedClientId)
@@ -61,7 +62,7 @@ export async function processPendingCaptures(extractor: Extractor, db: Db, limit
 
     const clients = await db.select({ id: t.clients.id, domains: t.clients.domains }).from(t.clients);
     const fixedClientId = capture.clientId ?? clientForAddress(capture.fromAddress, clients);
-    const context = await extractionContext(db, fixedClientId);
+    const context = await extractionContext(db, fixedClientId, capture.brandId);
     try {
       const result = await extractor(context, { source: capture.source, subject: capture.subject, body: capture.body, fromAddress: capture.fromAddress });
       const proposals = toProposals(result.output, context);

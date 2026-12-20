@@ -50,6 +50,13 @@ describe("propuestas", () => {
     expect(wrong).toMatchObject({ clientId: "c-grupo", brandId: null, assigneeId: null });
   });
 
+  it("la marca de una nota se usa cuando la IA no nombra otra del mismo cliente", () => {
+    const fixed = { ...context, fixedClientId: "c-grupo", fixedBrandId: "b-sur1" };
+    const [own, named] = toProposals({ client_key: null, items: [item(), item({ title: "Otra", brand_key: "C2M2" })] }, fixed);
+    expect(own!.brandId).toBe("b-sur1");
+    expect(named!.brandId).toBe("b-sur2");
+  });
+
   it("el cliente reconocido por dominio manda sobre lo que diga la IA", () => {
     const [proposal] = toProposals({ client_key: "C2", items: [item()] }, { ...context, fixedClientId: "c-acme" });
     expect(proposal).toMatchObject({ clientId: "c-acme", brandId: "b-acme" });

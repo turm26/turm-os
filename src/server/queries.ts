@@ -187,3 +187,24 @@ export async function userList(db: Db) {
 export async function activityLog(db: Db, limit = 200) {
   return db.select().from(t.activity).orderBy(desc(t.activity.createdAt)).limit(limit);
 }
+
+export async function noteList(db: Db, clientId?: string) {
+  return db
+    .select({ id: t.notes.id, title: t.notes.title, meetingDate: t.notes.meetingDate, processedAt: t.notes.processedAt, updatedAt: t.notes.updatedAt, clientId: t.notes.clientId, clientName: t.clients.name, brandName: t.brands.name })
+    .from(t.notes)
+    .innerJoin(t.clients, eq(t.notes.clientId, t.clients.id))
+    .leftJoin(t.brands, eq(t.notes.brandId, t.brands.id))
+    .where(clientId ? eq(t.notes.clientId, clientId) : undefined)
+    .orderBy(desc(t.notes.meetingDate), desc(t.notes.createdAt))
+    .limit(100);
+}
+
+export async function noteDetail(db: Db, noteId: string) {
+  const [row] = await db
+    .select({ note: t.notes, clientName: t.clients.name, captureState: t.captures.state })
+    .from(t.notes)
+    .innerJoin(t.clients, eq(t.notes.clientId, t.clients.id))
+    .leftJoin(t.captures, eq(t.notes.captureId, t.captures.id))
+    .where(eq(t.notes.id, noteId));
+  return row ?? null;
+}

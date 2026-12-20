@@ -49,16 +49,18 @@ export interface ExtractionContext {
   team: { id: string; name: string }[];
   /** Cliente ya conocido (elegido al cargar o reconocido por el dominio del remitente). */
   fixedClientId: string | null;
+  /** Marca ya conocida (por ejemplo, la de una nota de reunión). */
+  fixedBrandId?: string | null;
 }
 
 export interface CaptureText {
-  source: "manual" | "gmail" | "meet";
+  source: "manual" | "gmail" | "meet" | "note";
   subject: string;
   body: string;
   fromAddress?: string | null;
 }
 
-export const SOURCE_LABEL: Record<CaptureText["source"], string> = { manual: "Texto cargado en Turm OS", gmail: "Mail", meet: "Notas de una reunión de Google Meet" };
+export const SOURCE_LABEL: Record<CaptureText["source"], string> = { manual: "Texto cargado en Turm OS", gmail: "Mail", meet: "Notas de una reunión de Google Meet", note: "Notas de una reunión presencial" };
 
 /**
  * Tapa lo que nunca debe salir del servidor: contraseñas escritas a continuación de su
@@ -122,7 +124,7 @@ export function buildUserPrompt(context: ExtractionContext, capture: CaptureText
   const clients = context.clients
     .map((client, clientIndex) => {
       const key = `C${clientIndex + 1}`;
-      const brands = client.brands.map((brand, brandIndex) => `    - ${key}M${brandIndex + 1}: ${brand.name}`).join("\n");
+      const brands = client.brands.map((brand, brandIndex) => `    - ${key}M${brandIndex + 1}: ${brand.name}${brand.id === context.fixedBrandId ? " (de esta marca, salvo que el texto diga otra)" : ""}`).join("\n");
       return `- ${key}: ${client.name}${client.id === fixed ? " (este texto es de este cliente)" : ""}${brands ? `\n${brands}` : ""}`;
     })
     .join("\n");
@@ -186,6 +188,7 @@ export function toProposals(output: ExtractionOutput, context: ExtractionContext
     // Una marca solo vale si es del cliente de la captura; con una sola marca, es esa.
     const named = keys.brandByKey.get(norm(item.brand_key));
     let brand: ContextBrand | null = named && (!clientId || named.clientId === clientId) ? named.brand : null;
+    if (!brand && context.fixedBrandId) brand = client?.brands.find((candidate) => candidate.id === context.fixedBrandId) ?? null;
     if (!brand && client?.brands.length === 1) brand = client.brands[0]!;
     const itemClientId = clientId ?? (named ? named.clientId : null);
 

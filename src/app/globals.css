@@ -141,3 +141,16 @@ button:disabled { opacity: 0.55; cursor: progress; }
 .login .brand svg { height: 64px; }
 .mobile-logo { display: none; height: 48px; width: auto; }
 @media (max-width: 760px) { .mobile-logo { display: block; } }
+
+/* Anotador de reuniones */
+.note-title { font-size: clamp(22px, 3vw, 30px); font-weight: 800; border-color: transparent; background: transparent; padding-left: 0; }
+.note-title:hover, .note-title:focus { border-color: var(--field); padding-left: 10px; background: #fff; }
+.note-sheet { padding: 14px 18px 18px; }
+.note-body { border: 0; padding: 6px 0; min-height: 52vh; font-size: 16px; line-height: 1.7; resize: vertical; }
+.note-body:focus-visible { outline: none; }
+button.tool { min-height: 34px; padding: 4px 10px; font-size: 13px; }
+.note-view { font-size: 16px; line-height: 1.7; }
+.note-view h3 { font-size: 20px; margin: 14px 0 4px; }
+.note-view h4 { font-size: 17px; margin: 12px 0 4px; }
+.note-view ul, .note-view ol { margin: 4px 0 8px; padding-left: 22px; }
+.note-view li.todo { list-style: none; margin-left: -20px; }

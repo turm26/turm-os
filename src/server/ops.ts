@@ -115,6 +115,7 @@ const clientFields = {
   domains: optionalText(1000),
   contact: optionalText(2000),
   notes: optionalText(8000),
+  internal: z.boolean().default(false),
 };
 
 export const createClient = (db: Db, actor: Actor, input: unknown) =>

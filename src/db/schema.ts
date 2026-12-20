@@ -79,6 +79,8 @@ export const clients = pgTable("clients", {
   contact: text("contact").notNull().default(""),
   notes: text("notes").notNull().default(""),
   active: boolean("active").notNull().default(true),
+  /** De Turm (proyectos propios), no un cliente que paga: queda fuera de las métricas de clientes. */
+  internal: boolean("internal").notNull().default(false),
   createdAt: createdAt(),
 });
 

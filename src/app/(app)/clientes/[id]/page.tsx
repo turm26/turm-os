@@ -26,7 +26,7 @@ export default async function ClientPage({ params }: { params: Promise<{ id: str
             <Link href="/clientes">Clientes</Link>
           </p>
           <h1>
-            {client.name} {!client.active && <span className="pill gray">Inactivo</span>}
+            {client.name} {client.internal && <span className="pill amber">Interno</span>} {!client.active && <span className="pill gray">Inactivo</span>}
           </h1>
           {client.domains && <p>Dominios: {client.domains.split("\n").join(", ")}</p>}
         </div>

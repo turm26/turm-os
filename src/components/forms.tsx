@@ -168,7 +168,7 @@ function TemporaryPassword({ value }: { value: string }) {
 
 // --- Clientes y marcas ---
 
-export function ClientFields({ client }: { client?: { name: string; domains: string; contact: string; notes: string; active: boolean } }) {
+export function ClientFields({ client }: { client?: { name: string; domains: string; contact: string; notes: string; active: boolean; internal: boolean } }) {
   return (
     <>
       <div className="fields">
@@ -188,6 +188,9 @@ export function ClientFields({ client }: { client?: { name: string; domains: str
       <label>
         Notas
         <textarea name="notes" defaultValue={client?.notes} style={{ minHeight: 80 }} />
+      </label>
+      <label className="check">
+        <input type="checkbox" name="internal" defaultChecked={client?.internal ?? false} /> Interno: es de Turm (proyectos propios), no un cliente que paga
       </label>
       {client && (
         <label className="check">

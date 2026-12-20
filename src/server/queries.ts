@@ -16,7 +16,7 @@ export async function dashboard(db: Db) {
       .where(and(eq(t.captureItems.kind, "task"), eq(t.captureItems.state, "approved"), isNull(t.captureItems.loadedAt))),
     db.select({ n: count() }).from(t.captures).where(eq(t.captures.state, "pending")),
     db.select({ n: count() }).from(t.captures).where(eq(t.captures.state, "failed")),
-    db.select({ n: count() }).from(t.clients).where(eq(t.clients.active, true)),
+    db.select({ n: count() }).from(t.clients).where(and(eq(t.clients.active, true), eq(t.clients.internal, false))),
     db
       .select({ id: t.decisions.id, title: t.decisions.title, decidedOn: t.decisions.decidedOn, clientId: t.decisions.clientId, clientName: t.clients.name })
       .from(t.decisions)

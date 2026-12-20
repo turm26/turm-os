@@ -2,6 +2,7 @@ import { eq } from "drizzle-orm";
 import { beforeEach, describe, expect, it } from "vitest";
 import * as t from "@/db/schema";
 import { extractionContext } from "@/server/capture";
+import { clientList, dashboard } from "@/server/queries";
 import * as ops from "@/server/ops";
 import { freshWorld, must } from "../helpers/world";
 
@@ -96,5 +97,20 @@ describe("servicios editables", () => {
 
     const log = (await db.select().from(t.activity).where(eq(t.activity.action, "service.update"))).map((row) => row.summary);
     expect(log).toEqual(["Lucas renombró el servicio Mercado Libre Ads a MeLi Ads y desactivó el servicio MeLi Ads"]);
+  });
+});
+
+describe("clientes internos", () => {
+  it("un cliente interno funciona igual pero no cuenta como cliente activo", async () => {
+    const { db, memberActor: actor } = world;
+    must(await ops.createClient(db, actor, { name: "Enotek" }));
+    const turm = must(await ops.createClient(db, actor, { name: "Turm", internal: true })).clientId;
+    must(await ops.createBrand(db, actor, { clientId: turm, name: "AI Solutions", tableroKey: "turm" }));
+    expect((await dashboard(db)).clients).toBe(1);
+    const list = await clientList(db);
+    expect(list.filter((client) => client.internal).map((client) => client.name)).toEqual(["Turm"]);
+
+    must(await ops.updateClient(db, actor, { clientId: turm, name: "Turm", active: true, internal: false }));
+    expect((await dashboard(db)).clients).toBe(2);
   });
 });

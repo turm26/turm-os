@@ -1,0 +1,1 @@
+ALTER TABLE "clients" ADD COLUMN "internal" boolean DEFAULT false NOT NULL;

@@ -2,11 +2,12 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { z } from "zod";
-import { BrandEditor, ClientFields } from "@/components/forms";
+import { BrandEditor, ClientFields, DeleteClientButton } from "@/components/forms";
 import { OpButton, OpForm } from "@/components/kit";
 import { getDb } from "@/db/client";
 import { formatDate, formatDateTime, todayInZone } from "@/domain/text";
 import { clientDetail, noteList, pickers } from "@/server/queries";
+import { requireUser } from "@/server/session";
 
 export const metadata: Metadata = { title: "Ficha de cliente · Turm OS" };
 
@@ -14,7 +15,7 @@ export default async function ClientPage({ params }: { params: Promise<{ id: str
   const { id } = await params;
   if (!z.uuid().safeParse(id).success) notFound();
   const db = getDb();
-  const [detail, options, notes] = await Promise.all([clientDetail(db, id), pickers(db), noteList(db, id)]);
+  const [user, detail, options, notes] = await Promise.all([requireUser(), clientDetail(db, id), pickers(db), noteList(db, id)]);
   if (!detail) notFound();
   const { client, brands, decisions, tasks, history } = detail;
   return (
@@ -90,7 +91,7 @@ export default async function ClientPage({ params }: { params: Promise<{ id: str
           <div className="stack">
             {brands.length === 0 && <div className="empty">Este cliente no tiene marcas. Sumá al menos una para poder mandarle tareas al Tablero.</div>}
             {brands.map((brand) => (
-              <BrandEditor key={brand.id} brand={brand} team={options.team} />
+              <BrandEditor key={brand.id} brand={brand} team={options.team} otherClients={options.clients.filter((other) => other.id !== client.id)} />
             ))}
             <div className="card">
               <h3 style={{ marginBottom: 10 }}>Sumar una marca</h3>
@@ -170,6 +171,11 @@ export default async function ClientPage({ params }: { params: Promise<{ id: str
           <OpForm op="updateClient" extra={{ clientId: client.id }} submit="Guardar ficha" done="Ficha guardada" reset={false}>
             <ClientFields client={client} />
           </OpForm>
+          {user.role === "owner" && (
+            <div className="row" style={{ marginTop: 12 }}>
+              <DeleteClientButton client={client} brands={brands.map((brand) => brand.name)} />
+            </div>
+          )}
         </div>
       </section>
 

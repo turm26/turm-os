@@ -210,7 +210,15 @@ export function NewClientForm() {
 
 type Owner = { service: string; teamId: string };
 
-export function BrandEditor({ brand, team }: { brand: { id: string; name: string; tableroKey: string; notes: string; owners: Owner[] }; team: { id: string; name: string }[] }) {
+export function BrandEditor({
+  brand,
+  team,
+  otherClients,
+}: {
+  brand: { id: string; name: string; tableroKey: string; notes: string; owners: Owner[] };
+  team: { id: string; name: string }[];
+  otherClients: { id: string; name: string }[];
+}) {
   const [editing, setEditing] = useState(false);
   const ownerOf = (service: string) => brand.owners.find((owner) => owner.service === service)?.teamId ?? null;
   return (
@@ -245,6 +253,23 @@ export function BrandEditor({ brand, team }: { brand: { id: string; name: string
           </label>
         </OpForm>
       )}
+      {editing && otherClients.length > 0 && (
+        <OpForm op="moveBrand" extra={{ brandId: brand.id }} submit="Mover marca" done="Marca movida">
+          <label>
+            Mover a otro cliente (se lleva sus decisiones, notas y tareas)
+            <select name="clientId" required defaultValue="">
+              <option value="" disabled>
+                Elegí el cliente
+              </option>
+              {otherClients.map((client) => (
+                <option key={client.id} value={client.id}>
+                  {client.name}
+                </option>
+              ))}
+            </select>
+          </label>
+        </OpForm>
+      )}
       <div>
         <p className="faint">Quién se ocupa de cada servicio. De acá sale el responsable que se sugiere para cada tarea.</p>
         <div className="fields">
@@ -254,6 +279,28 @@ export function BrandEditor({ brand, team }: { brand: { id: string; name: string
         </div>
       </div>
     </div>
+  );
+}
+
+/** Borra el cliente después de una confirmación que dice qué se borra con él. */
+export function DeleteClientButton({ client, brands }: { client: { id: string; name: string }; brands: string[] }) {
+  const router = useRouter();
+  const { pending, call } = useOp();
+  return (
+    <button
+      type="button"
+      className="danger"
+      disabled={pending}
+      onClick={async () => {
+        const withBrands = brands.length
+          ? `\n\nTambién se borran sus marcas (${brands.join(", ")}) con sus decisiones y notas. Si alguna marca es de otro cliente, movela antes.`
+          : "";
+        if (!window.confirm(`¿Borrar el cliente ${client.name}?${withBrands}\n\nNo se puede deshacer.`)) return;
+        if ((await call("deleteClient", { clientId: client.id }, "Cliente borrado")) !== undefined) router.push("/clientes");
+      }}
+    >
+      {pending ? "…" : "Borrar cliente"}
+    </button>
   );
 }
 

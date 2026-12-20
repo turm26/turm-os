@@ -162,6 +162,41 @@ export const deleteBrand = (db: Db, actor: Actor, input: unknown) =>
     return null;
   });
 
+/** Pasa una marca a otro cliente, con todo lo que cuelga de ella (decisiones, notas y propuestas). */
+export const moveBrand = (db: Db, actor: Actor, input: unknown) =>
+  perform(db, actor, { input, schema: z.object({ brandId: uuidSchema, clientId: uuidSchema }) }, async (tx, data, log) => {
+    const brand = await one(tx.select().from(t.brands).where(eq(t.brands.id, data.brandId)), "No existe esa marca");
+    if (brand.clientId === data.clientId) throw new UserError("La marca ya es de ese cliente");
+    const from = await clientName(tx, brand.clientId);
+    const to = await clientName(tx, data.clientId);
+    const [clash] = await tx.select({ id: t.brands.id }).from(t.brands).where(and(eq(t.brands.clientId, data.clientId), eq(t.brands.name, brand.name)));
+    if (clash) throw new UserError(`${to} ya tiene una marca llamada ${brand.name}`);
+    await tx.update(t.brands).set({ clientId: data.clientId }).where(eq(t.brands.id, brand.id));
+    await tx.update(t.decisions).set({ clientId: data.clientId }).where(eq(t.decisions.brandId, brand.id));
+    await tx.update(t.notes).set({ clientId: data.clientId }).where(eq(t.notes.brandId, brand.id));
+    await tx.update(t.captureItems).set({ clientId: data.clientId }).where(eq(t.captureItems.brandId, brand.id));
+    await tx.update(t.captures).set({ clientId: data.clientId }).where(eq(t.captures.brandId, brand.id));
+    await log("brand.move", `${actor.name} pasó la marca ${brand.name} de ${from} a ${to}`, brand.clientId);
+    await log("brand.move", `${actor.name} pasó la marca ${brand.name} de ${from} a ${to}`, data.clientId);
+    return null;
+  });
+
+/** Borra un cliente con sus marcas, decisiones y notas; sus capturas quedan sin cliente. Solo el propietario. */
+export const deleteClient = (db: Db, actor: Actor, input: unknown) =>
+  perform(db, actor, { input, ownerOnly: true, schema: z.object({ clientId: uuidSchema }) }, async (tx, data, log) => {
+    const name = await clientName(tx, data.clientId);
+    const pending = await tx
+      .select({ id: t.captureItems.id })
+      .from(t.captureItems)
+      .where(and(eq(t.captureItems.clientId, data.clientId), eq(t.captureItems.state, "approved"), eq(t.captureItems.kind, "task"), isNull(t.captureItems.loadedAt)));
+    if (pending.length > 0) throw new UserError("Este cliente tiene tareas aprobadas sin pasar al Tablero. Pasalas antes de borrarlo.");
+    const brands = await tx.select({ name: t.brands.name }).from(t.brands).where(eq(t.brands.clientId, data.clientId));
+    await tx.delete(t.clients).where(eq(t.clients.id, data.clientId));
+    const withBrands = brands.length ? ` y sus marcas ${brands.map((brand) => brand.name).join(", ")}` : "";
+    await log("client.delete", `${actor.name} borró el cliente ${name}${withBrands}`, data.clientId);
+    return null;
+  });
+
 export const setBrandOwner = (db: Db, actor: Actor, input: unknown) =>
   perform(db, actor, { input, schema: z.object({ brandId: uuidSchema, service: z.enum(SERVICES), teamId: optionalUuid }) }, async (tx, data, log) => {
     const brand = await one(tx.select().from(t.brands).where(eq(t.brands.id, data.brandId)), "No existe esa marca");

@@ -23,6 +23,8 @@ const WEB_OPS = {
   createBrand: ops.createBrand,
   updateBrand: ops.updateBrand,
   deleteBrand: ops.deleteBrand,
+  moveBrand: ops.moveBrand,
+  deleteClient: ops.deleteClient,
   setBrandOwner: ops.setBrandOwner,
   createDecision: ops.createDecision,
   deleteDecision: ops.deleteDecision,

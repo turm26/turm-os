@@ -1,0 +1,76 @@
+import { and, asc, eq, lte, sql } from "drizzle-orm";
+import type { Db } from "@/db/client";
+import * as t from "@/db/schema";
+import { toProposals, type ExtractionContext } from "@/domain/capture";
+import { clientForAddress, todayInZone, type Service } from "@/domain/text";
+import type { Extractor } from "./capture-ai";
+import { recordExtraction } from "./ops";
+
+/** Lo que la IA necesita saber: clientes activos con sus marcas y responsables, y el equipo. */
+export async function extractionContext(db: Db, fixedClientId: string | null): Promise<ExtractionContext> {
+  const [clients, brands, owners, team] = await Promise.all([
+    db.select({ id: t.clients.id, name: t.clients.name, active: t.clients.active }).from(t.clients).orderBy(asc(t.clients.name)),
+    db.select({ id: t.brands.id, name: t.brands.name, clientId: t.brands.clientId }).from(t.brands).orderBy(asc(t.brands.name)),
+    db.select().from(t.brandOwners),
+    db.select({ id: t.team.id, name: t.team.name }).from(t.team).where(eq(t.team.active, true)).orderBy(asc(t.team.name)),
+  ]);
+  return {
+    today: todayInZone(),
+    fixedClientId,
+    team,
+    clients: clients
+      .filter((client) => client.active || client.id === fixedClientId)
+      .map((client) => ({
+        id: client.id,
+        name: client.name,
+        brands: brands
+          .filter((brand) => brand.clientId === client.id)
+          .map((brand) => ({
+            id: brand.id,
+            name: brand.name,
+            owners: Object.fromEntries(owners.filter((owner) => owner.brandId === brand.id).map((owner) => [owner.service, owner.teamId])) as Partial<Record<Service, string>>,
+          })),
+      })),
+  };
+}
+
+/**
+ * Procesa capturas pendientes. Cada una se reserva en una transacción corta (para que dos
+ * workers no tomen la misma) y la IA se llama fuera de ella.
+ */
+export async function processPendingCaptures(extractor: Extractor, db: Db, limit = 5): Promise<number> {
+  let processed = 0;
+  for (; processed < limit; processed++) {
+    const capture = await db.transaction(async (tx) => {
+      const [row] = await tx
+        .select()
+        .from(t.captures)
+        .where(and(eq(t.captures.state, "pending"), lte(t.captures.nextAttemptAt, new Date())))
+        .orderBy(asc(t.captures.nextAttemptAt))
+        .limit(1)
+        .for("update", { skipLocked: true });
+      if (!row) return null;
+      // Mientras la IA responde, nadie más la toma.
+      await tx
+        .update(t.captures)
+        .set({ attempts: sql`${t.captures.attempts} + 1`, nextAttemptAt: new Date(Date.now() + 10 * 60_000) })
+        .where(eq(t.captures.id, row.id));
+      return { ...row, attempts: row.attempts + 1 };
+    });
+    if (!capture) break;
+
+    const clients = await db.select({ id: t.clients.id, domains: t.clients.domains }).from(t.clients);
+    const fixedClientId = capture.clientId ?? clientForAddress(capture.fromAddress, clients);
+    const context = await extractionContext(db, fixedClientId);
+    try {
+      const result = await extractor(context, { source: capture.source, subject: capture.subject, body: capture.body, fromAddress: capture.fromAddress });
+      const proposals = toProposals(result.output, context);
+      const clientId = fixedClientId ?? (proposals.length > 0 && proposals.every((proposal) => proposal.clientId === proposals[0]!.clientId) ? proposals[0]!.clientId : null);
+      await recordExtraction(db, { captureId: capture.id, ok: true, proposals, clientId, model: result.model, inputTokens: result.inputTokens, outputTokens: result.outputTokens });
+    } catch (error) {
+      console.error("Fallo al procesar una captura:", (error as Error).message);
+      await recordExtraction(db, { captureId: capture.id, ok: false, error: (error as Error).message || "Error desconocido" });
+    }
+  }
+  return processed;
+}

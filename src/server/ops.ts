@@ -1,0 +1,420 @@
+import { and, eq, inArray, isNull } from "drizzle-orm";
+import { z } from "zod";
+import type { Db, Tx } from "@/db/client";
+import * as t from "@/db/schema";
+import { MAX_CAPTURE_ATTEMPTS, MAX_CAPTURE_CHARS, retryDelayMs, type Proposal } from "@/domain/capture";
+import { SERVICES, SERVICE_LABEL, parseDomains, todayInZone } from "@/domain/text";
+import { generateTemporaryPassword, hashPassword, normalizeEmail } from "./auth";
+import { UserError, optionalDate, optionalText, optionalUuid, perform, requiredText, uuidSchema, type Actor } from "./core";
+
+/**
+ * Todas las escrituras de Turm OS. Cada una valida su entrada, revisa permisos y deja
+ * constancia en el registro de cambios (ver perform en core.ts).
+ */
+
+const serviceSchema = z.preprocess((value) => (value === "" ? null : value), z.enum(SERVICES).nullable());
+
+async function one<T>(rows: Promise<T[]>, missing: string): Promise<T> {
+  const [row] = await rows;
+  if (!row) throw new UserError(missing);
+  return row;
+}
+
+const clientName = async (tx: Tx, clientId: string) => (await one(tx.select({ name: t.clients.name }).from(t.clients).where(eq(t.clients.id, clientId)), "No existe ese cliente")).name;
+
+async function brandOfClient(tx: Tx, brandId: string, clientId: string) {
+  const brand = await one(tx.select().from(t.brands).where(eq(t.brands.id, brandId)), "No existe esa marca");
+  if (brand.clientId !== clientId) throw new UserError("La marca no es de ese cliente");
+  return brand;
+}
+
+async function activeTeamMember(tx: Tx, teamId: string) {
+  const person = await one(tx.select().from(t.team).where(eq(t.team.id, teamId)), "No existe esa persona");
+  if (!person.active) throw new UserError(`${person.name} ya no está activa en el equipo`);
+  return person;
+}
+
+// --- Accesos (solo propietario) ---
+
+export const createUser = (db: Db, actor: Actor, input: unknown) =>
+  perform(
+    db,
+    actor,
+    {
+      ownerOnly: true,
+      input,
+      schema: z.object({ name: requiredText("el nombre", 120), email: z.email("El correo no es válido"), role: z.enum(["owner", "member"]).default("member") }),
+    },
+    async (tx, data, log) => {
+      const temporaryPassword = generateTemporaryPassword();
+      const [user] = await tx
+        .insert(t.users)
+        .values({ name: data.name, email: normalizeEmail(data.email), role: data.role, passwordHash: await hashPassword(temporaryPassword) })
+        .onConflictDoNothing()
+        .returning({ id: t.users.id });
+      if (!user) throw new UserError("Ya hay una cuenta con ese correo");
+      await log("user.create", `${actor.name} dio acceso a ${data.name} (${data.role === "owner" ? "propietario" : "usuario"})`);
+      return { userId: user.id, temporaryPassword };
+    },
+  );
+
+export const resetPassword = (db: Db, actor: Actor, input: unknown) =>
+  perform(db, actor, { ownerOnly: true, input, schema: z.object({ userId: uuidSchema }) }, async (tx, data, log) => {
+    const user = await one(tx.select().from(t.users).where(eq(t.users.id, data.userId)), "No existe esa cuenta");
+    const temporaryPassword = generateTemporaryPassword();
+    await tx.update(t.users).set({ passwordHash: await hashPassword(temporaryPassword), mustChangePassword: true, failedLogins: 0, lockedUntil: null }).where(eq(t.users.id, user.id));
+    await tx.delete(t.sessions).where(eq(t.sessions.userId, user.id));
+    await log("user.reset_password", `${actor.name} generó una contraseña temporal para ${user.name}`);
+    return { temporaryPassword };
+  });
+
+export const setUserActive = (db: Db, actor: Actor, input: unknown) =>
+  perform(db, actor, { ownerOnly: true, input, schema: z.object({ userId: uuidSchema, active: z.boolean() }) }, async (tx, data, log) => {
+    if (data.userId === actor.id) throw new UserError("No podés quitarte el acceso a vos mismo");
+    const user = await one(tx.select().from(t.users).where(eq(t.users.id, data.userId)), "No existe esa cuenta");
+    await tx.update(t.users).set({ deactivatedAt: data.active ? null : new Date() }).where(eq(t.users.id, user.id));
+    if (!data.active) await tx.delete(t.sessions).where(eq(t.sessions.userId, user.id));
+    await log(data.active ? "user.activate" : "user.deactivate", `${actor.name} ${data.active ? "devolvió" : "quitó"} el acceso a ${user.name}`);
+    return null;
+  });
+
+// --- Equipo (personas que reciben tareas en el Tablero) ---
+
+const teamFields = { name: requiredText("el nombre", 120), email: z.preprocess((value) => (value === "" ? null : value), z.email("El correo no es válido").nullable()).default(null) };
+
+export const createTeamMember = (db: Db, actor: Actor, input: unknown) =>
+  perform(db, actor, { input, schema: z.object(teamFields) }, async (tx, data, log) => {
+    const [person] = await tx
+      .insert(t.team)
+      .values({ name: data.name, email: data.email ? normalizeEmail(data.email) : null })
+      .returning({ id: t.team.id });
+    await log("team.create", `${actor.name} sumó a ${data.name} al equipo`);
+    return { teamId: person!.id };
+  });
+
+export const updateTeamMember = (db: Db, actor: Actor, input: unknown) =>
+  perform(db, actor, { input, schema: z.object({ teamId: uuidSchema, ...teamFields, active: z.boolean() }) }, async (tx, data, log) => {
+    const before = await one(tx.select().from(t.team).where(eq(t.team.id, data.teamId)), "No existe esa persona");
+    await tx.update(t.team).set({ name: data.name, email: data.email ? normalizeEmail(data.email) : null, active: data.active }).where(eq(t.team.id, before.id));
+    await log("team.update", before.active && !data.active ? `${actor.name} marcó a ${data.name} como inactiva` : `${actor.name} editó a ${data.name}`);
+    return null;
+  });
+
+// --- Clientes, marcas y responsables ---
+
+const clientFields = {
+  name: requiredText("el nombre", 120),
+  domains: optionalText(1000),
+  contact: optionalText(2000),
+  notes: optionalText(8000),
+};
+
+export const createClient = (db: Db, actor: Actor, input: unknown) =>
+  perform(db, actor, { input, schema: z.object(clientFields) }, async (tx, data, log) => {
+    const [client] = await tx
+      .insert(t.clients)
+      .values({ ...data, domains: parseDomains(data.domains).join("\n") })
+      .returning({ id: t.clients.id });
+    await log("client.create", `${actor.name} creó el cliente ${data.name}`, client!.id);
+    return { clientId: client!.id };
+  });
+
+export const updateClient = (db: Db, actor: Actor, input: unknown) =>
+  perform(db, actor, { input, schema: z.object({ clientId: uuidSchema, ...clientFields, active: z.boolean() }) }, async (tx, data, log) => {
+    const { clientId, ...fields } = data;
+    await clientName(tx, clientId);
+    await tx
+      .update(t.clients)
+      .set({ ...fields, domains: parseDomains(fields.domains).join("\n") })
+      .where(eq(t.clients.id, clientId));
+    await log("client.update", `${actor.name} editó la ficha de ${data.name}`, clientId);
+    return null;
+  });
+
+const brandFields = { name: requiredText("el nombre de la marca", 120), tableroKey: z.string().trim().max(20, "La clave del Tablero es demasiado larga").default("").transform((key) => key.toUpperCase()), notes: optionalText(4000) };
+
+export const createBrand = (db: Db, actor: Actor, input: unknown) =>
+  perform(db, actor, { input, schema: z.object({ clientId: uuidSchema, ...brandFields }) }, async (tx, data, log) => {
+    const name = await clientName(tx, data.clientId);
+    const [brand] = await tx.insert(t.brands).values(data).returning({ id: t.brands.id });
+    await log("brand.create", `${actor.name} sumó la marca ${data.name} a ${name}`, data.clientId);
+    return { brandId: brand!.id };
+  });
+
+export const updateBrand = (db: Db, actor: Actor, input: unknown) =>
+  perform(db, actor, { input, schema: z.object({ brandId: uuidSchema, ...brandFields }) }, async (tx, data, log) => {
+    const brand = await one(tx.select().from(t.brands).where(eq(t.brands.id, data.brandId)), "No existe esa marca");
+    await tx.update(t.brands).set({ name: data.name, tableroKey: data.tableroKey, notes: data.notes }).where(eq(t.brands.id, brand.id));
+    await log("brand.update", `${actor.name} editó la marca ${data.name}`, brand.clientId);
+    return null;
+  });
+
+export const deleteBrand = (db: Db, actor: Actor, input: unknown) =>
+  perform(db, actor, { input, schema: z.object({ brandId: uuidSchema }) }, async (tx, data, log) => {
+    const brand = await one(tx.select().from(t.brands).where(eq(t.brands.id, data.brandId)), "No existe esa marca");
+    const pending = await tx
+      .select({ id: t.captureItems.id })
+      .from(t.captureItems)
+      .where(and(eq(t.captureItems.brandId, brand.id), eq(t.captureItems.state, "approved"), eq(t.captureItems.kind, "task"), isNull(t.captureItems.loadedAt)));
+    if (pending.length > 0) throw new UserError("Esta marca tiene tareas aprobadas sin pasar al Tablero. Pasalas antes de borrarla.");
+    await tx.delete(t.brands).where(eq(t.brands.id, brand.id));
+    await log("brand.delete", `${actor.name} borró la marca ${brand.name}`, brand.clientId);
+    return null;
+  });
+
+export const setBrandOwner = (db: Db, actor: Actor, input: unknown) =>
+  perform(db, actor, { input, schema: z.object({ brandId: uuidSchema, service: z.enum(SERVICES), teamId: optionalUuid }) }, async (tx, data, log) => {
+    const brand = await one(tx.select().from(t.brands).where(eq(t.brands.id, data.brandId)), "No existe esa marca");
+    await tx.delete(t.brandOwners).where(and(eq(t.brandOwners.brandId, brand.id), eq(t.brandOwners.service, data.service)));
+    if (data.teamId) {
+      const person = await activeTeamMember(tx, data.teamId);
+      await tx.insert(t.brandOwners).values({ brandId: brand.id, service: data.service, teamId: person.id });
+      await log("brand.owner", `${actor.name} puso a ${person.name} a cargo de ${SERVICE_LABEL[data.service]} en ${brand.name}`, brand.clientId);
+    } else {
+      await log("brand.owner", `${actor.name} dejó sin responsable ${SERVICE_LABEL[data.service]} en ${brand.name}`, brand.clientId);
+    }
+    return null;
+  });
+
+// --- Decisiones ---
+
+export const createDecision = (db: Db, actor: Actor, input: unknown) =>
+  perform(
+    db,
+    actor,
+    { input, schema: z.object({ clientId: uuidSchema, brandId: optionalUuid.default(null), title: requiredText("la decisión", 300), detail: optionalText(4000), decidedOn: z.iso.date("Fecha inválida") }) },
+    async (tx, data, log) => {
+      const name = await clientName(tx, data.clientId);
+      if (data.brandId) await brandOfClient(tx, data.brandId, data.clientId);
+      const [decision] = await tx.insert(t.decisions).values({ ...data, createdById: actor.id }).returning({ id: t.decisions.id });
+      await log("decision.create", `${actor.name} registró una decisión de ${name}: ${data.title}`, data.clientId);
+      return { decisionId: decision!.id };
+    },
+  );
+
+export const deleteDecision = (db: Db, actor: Actor, input: unknown) =>
+  perform(db, actor, { input, schema: z.object({ decisionId: uuidSchema }) }, async (tx, data, log) => {
+    const decision = await one(tx.select().from(t.decisions).where(eq(t.decisions.id, data.decisionId)), "No existe esa decisión");
+    await tx.delete(t.decisions).where(eq(t.decisions.id, decision.id));
+    await log("decision.delete", `${actor.name} borró la decisión «${decision.title}»`, decision.clientId);
+    return null;
+  });
+
+// --- Captura ---
+
+export const createCapture = (db: Db, actor: Actor, input: unknown) =>
+  perform(
+    db,
+    actor,
+    {
+      input,
+      schema: z.object({
+        subject: optionalText(300),
+        body: z.string().trim().min(20, "Pegá un texto más largo: con tan poco la IA no tiene de dónde sacar tareas").max(MAX_CAPTURE_CHARS, "El texto es demasiado largo: dividilo en partes"),
+        clientId: optionalUuid.default(null),
+      }),
+    },
+    async (tx, data, log) => {
+      if (data.clientId) await clientName(tx, data.clientId);
+      const [capture] = await tx
+        .insert(t.captures)
+        .values({ source: "manual", subject: data.subject, body: data.body, clientId: data.clientId, createdById: actor.id })
+        .returning({ id: t.captures.id });
+      await log("capture.create", `${actor.name} cargó un texto para la captura${data.subject ? `: ${data.subject}` : ""}`, data.clientId);
+      return { captureId: capture!.id };
+    },
+  );
+
+export const discardCapture = (db: Db, actor: Actor, input: unknown) =>
+  perform(db, actor, { input, schema: z.object({ captureId: uuidSchema }) }, async (tx, data, log) => {
+    const capture = await one(tx.select().from(t.captures).where(eq(t.captures.id, data.captureId)), "No existe esa captura");
+    await tx.update(t.captures).set({ state: "discarded" }).where(eq(t.captures.id, capture.id));
+    await tx
+      .update(t.captureItems)
+      .set({ state: "discarded", reviewedById: actor.id, reviewedAt: new Date() })
+      .where(and(eq(t.captureItems.captureId, capture.id), eq(t.captureItems.state, "proposed")));
+    await log("capture.discard", `${actor.name} descartó la captura${capture.subject ? ` «${capture.subject}»` : ""}`, capture.clientId);
+    return null;
+  });
+
+export const retryCapture = (db: Db, actor: Actor, input: unknown) =>
+  perform(db, actor, { input, schema: z.object({ captureId: uuidSchema }) }, async (tx, data, log) => {
+    const capture = await one(tx.select().from(t.captures).where(eq(t.captures.id, data.captureId)), "No existe esa captura");
+    if (capture.state !== "failed") throw new UserError("Esta captura no falló");
+    await tx.update(t.captures).set({ state: "pending", attempts: 0, error: null, nextAttemptAt: new Date() }).where(eq(t.captures.id, capture.id));
+    await log("capture.retry", `${actor.name} volvió a mandar una captura a la IA`, capture.clientId);
+    return null;
+  });
+
+/** El worker registra lo que devolvió la IA, o el fallo. */
+export const recordExtraction = (
+  db: Db,
+  input:
+    | { captureId: string; ok: true; proposals: Proposal[]; clientId: string | null; model: string; inputTokens: number; outputTokens: number }
+    | { captureId: string; ok: false; error: string },
+) =>
+  perform(db, null, { systemOnly: true, input, schema: z.object({ captureId: uuidSchema }).loose() }, async (tx, _data, log) => {
+    const capture = await one(tx.select().from(t.captures).where(eq(t.captures.id, input.captureId)), "No existe esa captura");
+    if (capture.state !== "pending") return null;
+    if (!input.ok) {
+      const failed = capture.attempts >= MAX_CAPTURE_ATTEMPTS;
+      await tx
+        .update(t.captures)
+        .set({ error: input.error.slice(0, 500), state: failed ? "failed" : "pending", nextAttemptAt: new Date(Date.now() + retryDelayMs(capture.attempts)) })
+        .where(eq(t.captures.id, capture.id));
+      if (failed) await log("capture.failed", `La IA no pudo procesar una captura después de ${capture.attempts} intentos`, capture.clientId);
+      return null;
+    }
+    // Solo se guardan referencias que existen: la IA trabaja con claves, pero se verifica igual.
+    const [clients, brands, people] = await Promise.all([
+      tx.select({ id: t.clients.id }).from(t.clients),
+      tx.select({ id: t.brands.id, clientId: t.brands.clientId }).from(t.brands),
+      tx.select({ id: t.team.id }).from(t.team).where(eq(t.team.active, true)),
+    ]);
+    const clientIds = new Set(clients.map((row) => row.id));
+    const brandClient = new Map(brands.map((row) => [row.id, row.clientId]));
+    const teamIds = new Set(people.map((row) => row.id));
+    if (input.proposals.length > 0) {
+      await tx.insert(t.captureItems).values(
+        input.proposals.map((proposal) => {
+          const clientId = proposal.clientId && clientIds.has(proposal.clientId) ? proposal.clientId : null;
+          const brandId = proposal.brandId && brandClient.get(proposal.brandId) === clientId ? proposal.brandId : null;
+          return {
+            captureId: capture.id,
+            kind: proposal.kind,
+            title: proposal.title,
+            detail: proposal.detail,
+            quote: proposal.quote,
+            clientId,
+            brandId,
+            service: proposal.service,
+            assigneeId: proposal.assigneeId && teamIds.has(proposal.assigneeId) ? proposal.assigneeId : null,
+            dueDate: proposal.dueDate,
+          };
+        }),
+      );
+    }
+    const clientId = capture.clientId ?? (input.clientId && clientIds.has(input.clientId) ? input.clientId : null);
+    await tx
+      .update(t.captures)
+      .set({ state: "done", error: null, clientId, model: input.model, inputTokens: input.inputTokens, outputTokens: input.outputTokens, processedAt: new Date() })
+      .where(eq(t.captures.id, capture.id));
+    await log("capture.done", `La IA propuso ${input.proposals.length} ${input.proposals.length === 1 ? "elemento" : "elementos"} para revisar`, clientId);
+    return null;
+  });
+
+async function proposedItem(tx: Tx, itemId: string) {
+  const item = await one(tx.select().from(t.captureItems).where(eq(t.captureItems.id, itemId)), "No existe esa propuesta");
+  if (item.state !== "proposed") throw new UserError("Esta propuesta ya se revisó");
+  return item;
+}
+
+export const updateItem = (db: Db, actor: Actor, input: unknown) =>
+  perform(
+    db,
+    actor,
+    {
+      input,
+      schema: z.object({
+        itemId: uuidSchema,
+        kind: z.enum(["task", "decision"]).optional(),
+        title: requiredText("el título", 300).optional(),
+        detail: optionalText(2000).optional(),
+        clientId: optionalUuid.optional(),
+        brandId: optionalUuid.optional(),
+        service: serviceSchema.optional(),
+        assigneeId: optionalUuid.optional(),
+        dueDate: optionalDate.optional(),
+      }),
+    },
+    async (tx, data, log) => {
+      const item = await proposedItem(tx, data.itemId);
+      const next = { ...item, ...Object.fromEntries(Object.entries(data).filter(([, value]) => value !== undefined)) } as typeof item;
+      // Cambiar de cliente deja sin marca; con una sola marca, se elige esa.
+      if (data.clientId !== undefined && data.clientId !== item.clientId) {
+        next.brandId = null;
+        if (next.clientId) {
+          const brands = await tx.select({ id: t.brands.id }).from(t.brands).where(eq(t.brands.clientId, next.clientId));
+          if (brands.length === 1) next.brandId = brands[0]!.id;
+        }
+      }
+      if (next.brandId) {
+        if (!next.clientId) throw new UserError("Elegí el cliente antes que la marca");
+        await brandOfClient(tx, next.brandId, next.clientId);
+      }
+      if (next.assigneeId && data.assigneeId !== undefined) await activeTeamMember(tx, next.assigneeId);
+      // Sin responsable elegido, se sugiere quien tiene ese servicio en esa marca.
+      if (next.kind === "task" && !next.assigneeId && data.assigneeId === undefined && next.brandId && next.service) {
+        const [owner] = await tx
+          .select({ teamId: t.brandOwners.teamId })
+          .from(t.brandOwners)
+          .where(and(eq(t.brandOwners.brandId, next.brandId), eq(t.brandOwners.service, next.service)));
+        next.assigneeId = owner?.teamId ?? null;
+      }
+      if (next.kind === "decision") next.assigneeId = null;
+      await tx
+        .update(t.captureItems)
+        .set({ kind: next.kind, title: next.title, detail: next.detail, clientId: next.clientId, brandId: next.brandId, service: next.service, assigneeId: next.assigneeId, dueDate: next.dueDate })
+        .where(eq(t.captureItems.id, item.id));
+      void log;
+      return null;
+    },
+  );
+
+export const approveItem = (db: Db, actor: Actor, input: unknown) =>
+  perform(db, actor, { input, schema: z.object({ itemId: uuidSchema }) }, async (tx, data, log) => {
+    const item = await proposedItem(tx, data.itemId);
+    if (!item.clientId) throw new UserError("Elegí el cliente antes de aprobar");
+    const name = await clientName(tx, item.clientId);
+    const reviewed = { state: "approved" as const, reviewedById: actor.id, reviewedAt: new Date() };
+
+    if (item.kind === "decision") {
+      if (item.brandId) await brandOfClient(tx, item.brandId, item.clientId);
+      const [capture] = await tx.select({ createdAt: t.captures.createdAt }).from(t.captures).where(eq(t.captures.id, item.captureId));
+      await tx.insert(t.decisions).values({
+        clientId: item.clientId,
+        brandId: item.brandId,
+        title: item.title,
+        detail: item.detail,
+        decidedOn: todayInZone(undefined, capture?.createdAt ?? new Date()),
+        captureItemId: item.id,
+        createdById: actor.id,
+      });
+      await tx.update(t.captureItems).set(reviewed).where(eq(t.captureItems.id, item.id));
+      await log("item.approve", `${actor.name} aprobó una decisión de ${name}: ${item.title}`, item.clientId);
+      return { kind: "decision" as const };
+    }
+
+    if (!item.brandId) throw new UserError("Elegí la marca: es el proyecto del Tablero donde va la tarea");
+    const brand = await brandOfClient(tx, item.brandId, item.clientId);
+    if (!item.assigneeId) throw new UserError("Elegí quién se hace cargo de la tarea");
+    const person = await activeTeamMember(tx, item.assigneeId);
+    await tx.update(t.captureItems).set(reviewed).where(eq(t.captureItems.id, item.id));
+    await log("item.approve", `${actor.name} aprobó una tarea para ${person.name} en ${brand.name}: ${item.title}`, item.clientId);
+    return { kind: "task" as const };
+  });
+
+export const discardItems = (db: Db, actor: Actor, input: unknown) =>
+  perform(db, actor, { input, schema: z.object({ itemIds: z.array(uuidSchema).min(1).max(100) }) }, async (tx, data, log) => {
+    const items = await tx
+      .update(t.captureItems)
+      .set({ state: "discarded", reviewedById: actor.id, reviewedAt: new Date() })
+      .where(and(inArray(t.captureItems.id, data.itemIds), eq(t.captureItems.state, "proposed")))
+      .returning({ id: t.captureItems.id, clientId: t.captureItems.clientId });
+    if (items.length > 0) await log("item.discard", `${actor.name} descartó ${items.length} ${items.length === 1 ? "propuesta" : "propuestas"}`, items[0]!.clientId);
+    return { discarded: items.length };
+  });
+
+/** Marca tareas aprobadas como ya cargadas en el Tablero (o lo deshace). */
+export const setLoaded = (db: Db, actor: Actor, input: unknown) =>
+  perform(db, actor, { input, schema: z.object({ itemIds: z.array(uuidSchema).min(1).max(100), loaded: z.boolean() }) }, async (tx, data, log) => {
+    const items = await tx
+      .update(t.captureItems)
+      .set(data.loaded ? { loadedAt: new Date(), loadedById: actor.id } : { loadedAt: null, loadedById: null })
+      .where(and(inArray(t.captureItems.id, data.itemIds), eq(t.captureItems.kind, "task"), eq(t.captureItems.state, "approved")))
+      .returning({ id: t.captureItems.id, title: t.captureItems.title, clientId: t.captureItems.clientId });
+    if (items.length === 0) throw new UserError("No hay tareas aprobadas para marcar");
+    const what = items.length === 1 ? `«${items[0]!.title}»` : `${items.length} tareas`;
+    await log(data.loaded ? "item.loaded" : "item.unloaded", data.loaded ? `${actor.name} pasó ${what} al Tablero` : `${actor.name} volvió a poner ${what} como pendiente de pasar al Tablero`, items[0]!.clientId);
+    return { updated: items.length };
+  });

@@ -1,0 +1,84 @@
+import { describe, expect, it } from "vitest";
+import { buildUserPrompt, redactSecrets, taskForTablero, toProposals, type ExtractionContext, type ExtractionOutput } from "@/domain/capture";
+
+const context: ExtractionContext = {
+  today: "2026-12-19",
+  fixedClientId: null,
+  team: [
+    { id: "t-agus", name: "Agustín" },
+    { id: "t-agos", name: "Agostina" },
+  ],
+  clients: [
+    { id: "c-acme", name: "Acme", brands: [{ id: "b-acme", name: "Acme", owners: { meta_ads: "t-agus", seo: "t-agos" } }] },
+    {
+      id: "c-grupo",
+      name: "Grupo Sur",
+      brands: [
+        { id: "b-sur1", name: "Sur Hogar", owners: {} },
+        { id: "b-sur2", name: "Sur Autos", owners: { google_ads: "t-agus" } },
+      ],
+    },
+  ],
+};
+
+const item = (over: Partial<ExtractionOutput["items"][number]> = {}): ExtractionOutput["items"][number] => ({
+  kind: "task",
+  title: "Ajustar presupuesto",
+  detail: "",
+  quote: "",
+  brand_key: null,
+  service: null,
+  assignee_key: null,
+  due_date: null,
+  ...over,
+});
+
+describe("propuestas", () => {
+  it("con una sola marca la usa, y sugiere el responsable del servicio", () => {
+    const [proposal] = toProposals({ client_key: "C1", items: [item({ service: "meta_ads" })] }, context);
+    expect(proposal).toMatchObject({ clientId: "c-acme", brandId: "b-acme", assigneeId: "t-agus" });
+  });
+
+  it("respeta el responsable que nombra el texto", () => {
+    const [proposal] = toProposals({ client_key: "c1", items: [item({ service: "meta_ads", assignee_key: "p2" })] }, context);
+    expect(proposal!.assigneeId).toBe("t-agos");
+  });
+
+  it("con varias marcas usa la que dice la IA, solo si es de ese cliente", () => {
+    const [ok, wrong] = toProposals({ client_key: "C2", items: [item({ brand_key: "C2M2", service: "google_ads" }), item({ title: "Otra", brand_key: "C1M1" })] }, context);
+    expect(ok).toMatchObject({ clientId: "c-grupo", brandId: "b-sur2", assigneeId: "t-agus" });
+    expect(wrong).toMatchObject({ clientId: "c-grupo", brandId: null, assigneeId: null });
+  });
+
+  it("el cliente reconocido por dominio manda sobre lo que diga la IA", () => {
+    const [proposal] = toProposals({ client_key: "C2", items: [item()] }, { ...context, fixedClientId: "c-acme" });
+    expect(proposal).toMatchObject({ clientId: "c-acme", brandId: "b-acme" });
+  });
+
+  it("descarta repetidos, vacíos, claves inventadas y fechas inválidas; las decisiones no tienen responsable", () => {
+    const proposals = toProposals(
+      {
+        client_key: "C9",
+        items: [item({ due_date: "2026-02-30", assignee_key: "P9" }), item({ title: "  ajustar presupuesto " }), item({ title: "  " }), item({ kind: "decision", title: "Pausar Google", assignee_key: "P1" })],
+      },
+      context,
+    );
+    expect(proposals).toHaveLength(2);
+    expect(proposals[0]).toMatchObject({ clientId: null, dueDate: null, assigneeId: null });
+    expect(proposals[1]).toMatchObject({ kind: "decision", assigneeId: null });
+  });
+
+  it("el pedido marca el cliente conocido y tapa secretos", () => {
+    const prompt = buildUserPrompt({ ...context, fixedClientId: "c-grupo" }, { source: "gmail", subject: "Accesos", body: "la contraseña: hunter22 y la tarjeta 4111 1111 1111 1111", fromAddress: "x@sur.com" });
+    expect(prompt).toContain("C2: Grupo Sur (este texto es de este cliente)");
+    expect(prompt).toContain("C2M2: Sur Autos");
+    expect(prompt).not.toContain("hunter22");
+    expect(prompt).toContain("[tarjeta oculta]");
+    expect(redactSecrets("sk-ant-abcdefghijklmnopqrstuvwxyz")).toBe("[clave oculta]");
+  });
+
+  it("arma el texto para cargar en el Tablero", () => {
+    const text = taskForTablero({ title: "Subir piezas", detail: "Para la campaña de enero", quote: "subí\nlas piezas", brandName: "Acme", tableroKey: "ACME", assigneeName: "Valentina", dueDate: "2026-12-23", source: "meet", subject: "Reunión" });
+    expect(text).toBe("Subir piezas\n\nProyecto: ACME\nResponsable: Valentina\nVence: 23/12/2026\n\nPara la campaña de enero\n> subí las piezas\nOrigen: Notas de una reunión de Google Meet: Reunión");
+  });
+});

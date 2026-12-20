@@ -1,0 +1,95 @@
+"use server";
+
+import { revalidatePath } from "next/cache";
+import { headers } from "next/headers";
+import { getDb } from "@/db/client";
+import { changePassword, destroySession, logIn } from "./auth";
+import { actorOf, type Result } from "./core";
+import { clearLoginFailures, loginBlocked, recordLoginFailure } from "./login-throttle";
+import * as ops from "./ops";
+import { clearSessionCookie, currentUser, sessionToken, setSessionCookie } from "./session";
+
+const UNAVAILABLE = "La base de datos no está disponible. Tus datos no se modificaron; probá de nuevo en un momento.";
+
+/** Escrituras que la interfaz puede pedir. recordExtraction no está: es solo del worker. */
+const WEB_OPS = {
+  createUser: ops.createUser,
+  resetPassword: ops.resetPassword,
+  setUserActive: ops.setUserActive,
+  createTeamMember: ops.createTeamMember,
+  updateTeamMember: ops.updateTeamMember,
+  createClient: ops.createClient,
+  updateClient: ops.updateClient,
+  createBrand: ops.createBrand,
+  updateBrand: ops.updateBrand,
+  deleteBrand: ops.deleteBrand,
+  setBrandOwner: ops.setBrandOwner,
+  createDecision: ops.createDecision,
+  deleteDecision: ops.deleteDecision,
+  createCapture: ops.createCapture,
+  discardCapture: ops.discardCapture,
+  retryCapture: ops.retryCapture,
+  updateItem: ops.updateItem,
+  approveItem: ops.approveItem,
+  discardItems: ops.discardItems,
+  setLoaded: ops.setLoaded,
+} as const;
+export type OpName = keyof typeof WEB_OPS;
+type OpValue<N extends OpName> = Awaited<ReturnType<(typeof WEB_OPS)[N]>> extends Result<infer V> ? V : never;
+
+/** Único punto de entrada de escritura desde la interfaz. */
+export async function run<N extends OpName>(name: N, input: unknown): Promise<Result<OpValue<N>>> {
+  if (!Object.hasOwn(WEB_OPS, name)) return { ok: false, message: "Acción desconocida" };
+  try {
+    const user = await currentUser();
+    if (!user) return { ok: false, message: "Tu sesión venció. Volvé a iniciar sesión." };
+    if (user.mustChangePassword) return { ok: false, message: "Antes cambiá tu contraseña temporal" };
+    const result = (await WEB_OPS[name](getDb(), actorOf(user), input)) as Result<OpValue<N>>;
+    if (result.ok) revalidatePath("/", "layout");
+    return result;
+  } catch (error) {
+    console.error(`Fallo al ejecutar ${name}:`, (error as Error).message);
+    return { ok: false, message: UNAVAILABLE };
+  }
+}
+
+export type AuthResult = { ok: true; mustChangePassword?: boolean } | { ok: false; message: string };
+
+export async function logInAction(email: string, password: string): Promise<AuthResult> {
+  try {
+    // Detrás de Caddy, que reemplaza lo que mande el cliente: la dirección no se puede falsear.
+    const address = (await headers()).get("x-forwarded-for")?.split(",")[0]?.trim() || "local";
+    if (loginBlocked(address)) return { ok: false, message: "Demasiados intentos fallidos desde esta conexión. Probá de nuevo en 15 minutos." };
+    const result = await logIn(getDb(), String(email), String(password));
+    if (!result.ok) {
+      recordLoginFailure(address);
+      return result;
+    }
+    clearLoginFailures(address);
+    await setSessionCookie(result.token, result.expiresAt);
+    return { ok: true, mustChangePassword: result.mustChangePassword };
+  } catch (error) {
+    console.error("Fallo al iniciar sesión:", (error as Error).message);
+    return { ok: false, message: UNAVAILABLE };
+  }
+}
+
+export async function logOutAction(): Promise<void> {
+  const token = await sessionToken();
+  try {
+    if (token) await destroySession(getDb(), token);
+  } finally {
+    await clearSessionCookie();
+  }
+}
+
+export async function changePasswordAction(current: string, next: string): Promise<AuthResult> {
+  try {
+    const [user, token] = [await currentUser(), await sessionToken()];
+    if (!user || !token) return { ok: false, message: "Tu sesión venció. Volvé a iniciar sesión." };
+    return await changePassword(getDb(), user, token, String(current), String(next));
+  } catch (error) {
+    console.error("Fallo al cambiar la contraseña:", (error as Error).message);
+    return { ok: false, message: UNAVAILABLE };
+  }
+}

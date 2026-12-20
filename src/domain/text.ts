@@ -47,17 +47,5 @@ export function clientForAddress(address: string | null | undefined, clients: { 
   return matches.length === 1 ? matches[0]!.id : null;
 }
 
-export const SERVICES = ["google_ads", "meta_ads", "seo", "geo", "email", "social", "video_ai", "web", "other"] as const;
-export type Service = (typeof SERVICES)[number];
-export const SERVICE_LABEL: Record<Service, string> = {
-  google_ads: "Google Ads",
-  meta_ads: "Meta Ads",
-  seo: "SEO",
-  geo: "GEO",
-  email: "Email marketing",
-  social: "Redes sociales",
-  video_ai: "Videos con IA",
-  web: "Web",
-  other: "Otro",
-};
-export const isService = (value: unknown): value is Service => typeof value === "string" && (SERVICES as readonly string[]).includes(value);
+/** Clave de un servicio de la tabla services (por ejemplo google_ads). */
+export type Service = string;

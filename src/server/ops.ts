@@ -3,7 +3,7 @@ import { z } from "zod";
 import type { Db, Tx } from "@/db/client";
 import * as t from "@/db/schema";
 import { MAX_CAPTURE_ATTEMPTS, MAX_CAPTURE_CHARS, retryDelayMs, type Proposal } from "@/domain/capture";
-import { SERVICES, SERVICE_LABEL, parseDomains, todayInZone } from "@/domain/text";
+import { parseDomains, todayInZone } from "@/domain/text";
 import { generateTemporaryPassword, hashPassword, normalizeEmail } from "./auth";
 import { UserError, optionalDate, optionalText, optionalUuid, perform, requiredText, uuidSchema, type Actor } from "./core";
 
@@ -12,7 +12,15 @@ import { UserError, optionalDate, optionalText, optionalUuid, perform, requiredT
  * constancia en el registro de cambios (ver perform en core.ts).
  */
 
-const serviceSchema = z.preprocess((value) => (value === "" ? null : value), z.enum(SERVICES).nullable());
+const serviceKey = z.string().trim().min(1, "Falta el servicio").max(60, "Servicio inválido");
+const serviceSchema = z.preprocess((value) => (value === "" ? null : value), serviceKey.nullable());
+
+/** Un servicio existente. Para elegirlo de nuevo tiene que estar activo, salvo que ya estuviera elegido. */
+async function serviceOf(tx: Tx, key: string, options: { mustBeActive: boolean }) {
+  const service = await one(tx.select().from(t.services).where(eq(t.services.key, key)), "No existe ese servicio");
+  if (options.mustBeActive && !service.active) throw new UserError(`El servicio ${service.name} está desactivado`);
+  return service;
+}
 
 async function one<T>(rows: Promise<T[]>, missing: string): Promise<T> {
   const [row] = await rows;
@@ -197,12 +205,56 @@ export const deleteClient = (db: Db, actor: Actor, input: unknown) =>
     return null;
   });
 
+// --- Servicios ---
+
+/** Clave fija a partir del nombre: minúsculas, sin acentos y con guiones bajos. */
+function serviceKeyFrom(name: string) {
+  const base = name
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "_")
+    .replace(/^_+|_+$/g, "")
+    .slice(0, 40);
+  return base || "servicio";
+}
+
+export const createService = (db: Db, actor: Actor, input: unknown) =>
+  perform(db, actor, { input, ownerOnly: true, schema: z.object({ name: requiredText("el nombre del servicio", 60) }) }, async (tx, data, log) => {
+    const existing = await tx.select({ key: t.services.key, position: t.services.position }).from(t.services);
+    const base = serviceKeyFrom(data.name);
+    let key = base;
+    for (let n = 2; existing.some((service) => service.key === key); n++) key = `${base}_${n}`;
+    const last = Math.max(0, ...existing.filter((service) => service.key !== "other").map((service) => service.position));
+    await tx.insert(t.services).values({ key, name: data.name, position: last + 1 });
+    await log("service.create", `${actor.name} creó el servicio ${data.name}`);
+    return { key };
+  });
+
+export const updateService = (db: Db, actor: Actor, input: unknown) =>
+  perform(
+    db,
+    actor,
+    { input, ownerOnly: true, schema: z.object({ key: serviceKey, name: requiredText("el nombre del servicio", 60), active: z.boolean() }) },
+    async (tx, data, log) => {
+      const before = await serviceOf(tx, data.key, { mustBeActive: false });
+      await tx.update(t.services).set({ name: data.name, active: data.active }).where(eq(t.services.key, before.key));
+      const changes = [
+        before.name !== data.name ? `renombró el servicio ${before.name} a ${data.name}` : null,
+        before.active && !data.active ? `desactivó el servicio ${data.name}` : null,
+        !before.active && data.active ? `reactivó el servicio ${data.name}` : null,
+      ].filter(Boolean);
+      if (changes.length) await log("service.update", `${actor.name} ${changes.join(" y ")}`);
+      return null;
+    },
+  );
+
 /** Define quiénes se ocupan de un servicio de una marca, en orden: el primero es el principal. */
 export const setBrandOwners = (db: Db, actor: Actor, input: unknown) =>
   perform(
     db,
     actor,
-    { input, schema: z.object({ brandId: uuidSchema, service: z.enum(SERVICES), teamIds: z.array(uuidSchema).max(20, "Demasiadas personas") }) },
+    { input, schema: z.object({ brandId: uuidSchema, service: serviceKey, teamIds: z.array(uuidSchema).max(20, "Demasiadas personas") }) },
     async (tx, data, log) => {
       const brand = await one(tx.select().from(t.brands).where(eq(t.brands.id, data.brandId)), "No existe esa marca");
       const teamIds = [...new Set(data.teamIds)];
@@ -211,6 +263,8 @@ export const setBrandOwners = (db: Db, actor: Actor, input: unknown) =>
         .from(t.brandOwners)
         .where(and(eq(t.brandOwners.brandId, brand.id), eq(t.brandOwners.service, data.service)));
       const kept = new Set(before.map((owner) => owner.teamId));
+      // En un servicio desactivado se puede quitar o reordenar, pero no sumar gente.
+      const service = await serviceOf(tx, data.service, { mustBeActive: teamIds.some((teamId) => !kept.has(teamId)) });
       // Quien ya estaba puede seguir aunque esté inactivo; a alguien nuevo solo si está activo.
       const people = [];
       for (const teamId of teamIds) {
@@ -220,7 +274,7 @@ export const setBrandOwners = (db: Db, actor: Actor, input: unknown) =>
       if (people.length) {
         await tx.insert(t.brandOwners).values(people.map((person, position) => ({ brandId: brand.id, service: data.service, teamId: person.id, position })));
       }
-      const label = SERVICE_LABEL[data.service];
+      const label = service.name;
       const summary = people.length
         ? `${actor.name} puso a ${people.map((person) => person.name).join(", ")} a cargo de ${label} en ${brand.name}${people.length > 1 ? ` (principal: ${people[0]!.name})` : ""}`
         : `${actor.name} dejó sin responsable ${label} en ${brand.name}`;
@@ -396,6 +450,7 @@ export const updateItem = (db: Db, actor: Actor, input: unknown) =>
         await brandOfClient(tx, next.brandId, next.clientId);
       }
       if (next.assigneeId && data.assigneeId !== undefined) await activeTeamMember(tx, next.assigneeId);
+      if (next.service && data.service !== undefined) await serviceOf(tx, next.service, { mustBeActive: next.service !== item.service });
       // Sin responsable elegido, se sugiere quien tiene ese servicio en esa marca.
       if (next.kind === "task" && !next.assigneeId && data.assigneeId === undefined && next.brandId && next.service) {
         const [owner] = await tx

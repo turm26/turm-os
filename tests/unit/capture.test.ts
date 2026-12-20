@@ -8,6 +8,11 @@ const context: ExtractionContext = {
     { id: "t-agus", name: "Agustín" },
     { id: "t-agos", name: "Agostina" },
   ],
+  services: [
+    { key: "google_ads", name: "Google Ads" },
+    { key: "meta_ads", name: "Meta Ads" },
+    { key: "seo", name: "SEO" },
+  ],
   clients: [
     { id: "c-acme", name: "Acme", brands: [{ id: "b-acme", name: "Acme", owners: { meta_ads: "t-agus", seo: "t-agos" } }] },
     {

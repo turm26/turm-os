@@ -21,6 +21,7 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
     ...(user.role === "owner"
       ? [
           { href: "/accesos", label: "Accesos", sep: true },
+          { href: "/servicios", label: "Servicios" },
           { href: "/registro", label: "Registro de cambios" },
         ]
       : []),

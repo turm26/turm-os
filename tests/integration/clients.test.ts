@@ -68,3 +68,33 @@ describe("varios responsables por servicio", () => {
     expect(entry).toBeDefined();
   });
 });
+
+describe("servicios editables", () => {
+  it("el propietario crea, renombra y desactiva servicios sin perder responsables", async () => {
+    const { db, ownerActor, memberActor } = world;
+    expect(await ops.createService(db, memberActor, { name: "Mercado Libre Ads" })).toEqual({ ok: false, message: "Solo el propietario puede hacer esto" });
+    const { key } = must(await ops.createService(db, ownerActor, { name: "Mercado Libre Ads" }));
+    expect(key).toBe("mercado_libre_ads");
+    expect(await ops.createService(db, ownerActor, { name: "Mercado Libre Ads" })).toMatchObject({ ok: false });
+    expect(must(await ops.createService(db, ownerActor, { name: "Mercado libre ads!" })).key).toBe("mercado_libre_ads_2");
+
+    const agus = must(await ops.createTeamMember(db, memberActor, { name: "Agustín", email: "" })).teamId;
+    const vale = must(await ops.createTeamMember(db, memberActor, { name: "Valentina", email: "" })).teamId;
+    const clientId = must(await ops.createClient(db, memberActor, { name: "Enotek" })).clientId;
+    const brandId = must(await ops.createBrand(db, memberActor, { clientId, name: "Enotek" })).brandId;
+    must(await ops.setBrandOwners(db, memberActor, { brandId, service: key, teamIds: [agus] }));
+
+    // La IA recibe el servicio nuevo con su nombre.
+    expect((await extractionContext(db, null)).services).toContainEqual({ key, name: "Mercado Libre Ads" });
+
+    must(await ops.updateService(db, ownerActor, { key, name: "MeLi Ads", active: false }));
+    expect((await extractionContext(db, null)).services.map((service) => service.key)).not.toContain(key);
+    // Desactivado: se conservan los responsables, no se suma gente, pero se puede quitar.
+    expect(await db.select().from(t.brandOwners).where(eq(t.brandOwners.service, key))).toHaveLength(1);
+    expect(await ops.setBrandOwners(db, memberActor, { brandId, service: key, teamIds: [agus, vale] })).toEqual({ ok: false, message: "El servicio MeLi Ads está desactivado" });
+    must(await ops.setBrandOwners(db, memberActor, { brandId, service: key, teamIds: [] }));
+
+    const log = (await db.select().from(t.activity).where(eq(t.activity.action, "service.update"))).map((row) => row.summary);
+    expect(log).toEqual(["Lucas renombró el servicio Mercado Libre Ads a MeLi Ads y desactivó el servicio MeLi Ads"]);
+  });
+});

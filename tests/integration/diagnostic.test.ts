@@ -25,11 +25,19 @@ describe("diagnóstico de IA", () => {
     // La encuesta arranca cerrada.
     const answer = { person: "Ana", role: "Diseño", tasks: [{ task: "Reporte mensual", hoursPerWeek: "3", annoyance: 5 }] };
     expect(await diag.submitSurvey(db, { token, answer })).toEqual({ ok: false, message: "La encuesta está cerrada. Gracias igual." });
+    // Sin encuesta (por defecto) no se puede abrir; al activarla queda cerrada.
+    expect(await diag.updateDiagnostic(db, actor, { diagnosticId, surveyOpen: true })).toEqual({ ok: false, message: "Este diagnóstico no usa encuesta" });
+    must(await diag.updateDiagnostic(db, actor, { diagnosticId, surveyEnabled: true }));
+    expect(await diag.submitSurvey(db, { token, answer })).toMatchObject({ ok: false });
     must(await diag.updateDiagnostic(db, actor, { diagnosticId, surveyOpen: true }));
     must(await diag.submitSurvey(db, { token, answer }));
     must(await diag.submitSurvey(db, { token, answer: { person: "Juan", onlyMe: "Configurar las conversiones", tasks: [{ task: "reporte mensual", hoursPerWeek: 2, annoyance: 3, tool: "Looker", friction: true }, { task: "Facturar", hoursPerWeek: 1, annoyance: 2 }] } }));
     expect(await diag.submitSurvey(db, { token: "otro-enlace-que-no-existe", answer })).toMatchObject({ ok: false });
     expect(await surveyByToken(db, token)).toEqual({ name: "Turm", open: true });
+    // Sacar la encuesta la cierra.
+    must(await diag.updateDiagnostic(db, actor, { diagnosticId, surveyEnabled: false }));
+    expect(await surveyByToken(db, token)).toEqual({ name: "Turm", open: false });
+    expect(await diag.submitSurvey(db, { token, answer })).toMatchObject({ ok: false });
 
     // Cambiar el enlace deja sin efecto el anterior.
     must(await diag.renewSurveyLink(db, actor, { diagnosticId }));

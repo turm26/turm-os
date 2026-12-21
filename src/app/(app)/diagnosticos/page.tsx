@@ -37,7 +37,7 @@ export default async function DiagnosticsPage() {
                 <tr>
                   <th>Empresa</th>
                   <th>Encuesta</th>
-                  <th>Respuestas</th>
+                  <th>Personas con tareas</th>
                   <th>Entrevistas</th>
                   <th>Casos</th>
                   <th>Creado</th>
@@ -51,7 +51,7 @@ export default async function DiagnosticsPage() {
                       {row.clientName && <div className="faint">{row.clientName}</div>}
                       {row.closedAt && <span className="pill gray">Cerrado</span>}
                     </td>
-                    <td>{row.surveyOpen ? <span className="pill">Abierta</span> : <span className="pill gray">Cerrada</span>}</td>
+                    <td>{!row.surveyEnabled ? <span className="faint">Sin encuesta</span> : row.surveyOpen ? <span className="pill">Abierta</span> : <span className="pill gray">Cerrada</span>}</td>
                     <td>{row.responses}</td>
                     <td>{row.interviews}</td>
                     <td>{row.cases}</td>

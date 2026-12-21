@@ -9,7 +9,7 @@ import { computeCase, maturityIndex, processMap, rankSurveyTasks } from "@/domai
 export async function diagnosticList(db: Db) {
   const [rows, responses, interviews, cases] = await Promise.all([
     db
-      .select({ id: t.diagnostics.id, name: t.diagnostics.name, surveyOpen: t.diagnostics.surveyOpen, closedAt: t.diagnostics.closedAt, createdAt: t.diagnostics.createdAt, clientName: t.clients.name })
+      .select({ id: t.diagnostics.id, name: t.diagnostics.name, surveyOpen: t.diagnostics.surveyOpen, surveyEnabled: t.diagnostics.surveyEnabled, closedAt: t.diagnostics.closedAt, createdAt: t.diagnostics.createdAt, clientName: t.clients.name })
       .from(t.diagnostics)
       .leftJoin(t.clients, eq(t.diagnostics.clientId, t.clients.id))
       .orderBy(desc(t.diagnostics.createdAt)),
@@ -24,7 +24,7 @@ export async function diagnosticList(db: Db) {
 /** Lo que ve quien abre el enlace de la encuesta: solo el nombre de la empresa y si está abierta. */
 export async function surveyByToken(db: Db, token: string) {
   if (!token || token.length > 100) return null;
-  const [row] = await db.select({ name: t.diagnostics.name, open: t.diagnostics.surveyOpen }).from(t.diagnostics).where(eq(t.diagnostics.surveyToken, token));
+  const [row] = await db.select({ name: t.diagnostics.name, open: sql<boolean>`${t.diagnostics.surveyOpen} and ${t.diagnostics.surveyEnabled}` }).from(t.diagnostics).where(eq(t.diagnostics.surveyToken, token));
   return row ?? null;
 }
 

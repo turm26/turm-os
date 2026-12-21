@@ -130,5 +130,6 @@ describe("tareas cargadas a mano", () => {
     expect(rowsToTasks([row, { ...row, task: " " }])).toEqual({ ok: true, tasks: [{ task: "Reporte", hoursPerWeek: 2, annoyance: 4, tool: "", friction: false }] });
     expect(rowsToTasks([{ ...row, friction: "" }])).toEqual({ ok: false, message: "En la tarea «Reporte», respondé si seguido se traba o hay que rehacerla." });
     expect(rowsToTasks([{ ...row, hoursPerWeek: "" }])).toMatchObject({ ok: false });
+    expect(rowsToTasks([{ ...row, annoyance: "" }])).toEqual({ ok: false, message: "En la tarea «Reporte», marcá cuánto te molesta, de 1 a 5." });
   });
 });

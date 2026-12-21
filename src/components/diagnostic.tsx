@@ -91,6 +91,7 @@ export function SurveyLinkBox({ diagnosticId, url, open }: { diagnosticId: strin
         <CopyButton text={url} label="Copiar enlace" />
         <OpButton op="updateDiagnostic" input={{ diagnosticId, surveyOpen: !open }} label={open ? "Cerrar encuesta" : "Abrir encuesta"} kind={open ? "ghost" : "solid"} done={open ? "Encuesta cerrada" : "Encuesta abierta"} />
         <OpButton op="renewSurveyLink" input={{ diagnosticId }} label="Cambiar enlace" confirm="¿El anterior deja de andar?" done="Enlace nuevo listo" />
+        <OpButton op="updateDiagnostic" input={{ diagnosticId, surveyEnabled: false }} label="No usar encuesta" confirm="¿Sacar la encuesta de este diagnóstico? Las respuestas que ya llegaron quedan." done="Listo: solo entrevistas" />
       </div>
     </div>
   );

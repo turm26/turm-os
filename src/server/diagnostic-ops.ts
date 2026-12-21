@@ -59,6 +59,7 @@ export const updateDiagnostic = (db: Db, actor: Actor, input: unknown) =>
         weeksPerYear: z.coerce.number().int().min(1, "Entre 1 y 52 semanas").max(52, "Entre 1 y 52 semanas").optional(),
         notes: z.string().trim().max(8000, "El texto es demasiado largo").optional(),
         surveyOpen: z.boolean().optional(),
+        surveyEnabled: z.boolean().optional(),
         maturityStart: maturitySchema.optional(),
         maturityEnd: maturitySchema.optional(),
         closed: z.boolean().optional(),
@@ -68,11 +69,14 @@ export const updateDiagnostic = (db: Db, actor: Actor, input: unknown) =>
       const before = await diagnosticOf(tx, data.diagnosticId);
       if (data.clientId) await one(tx.select({ id: t.clients.id }).from(t.clients).where(eq(t.clients.id, data.clientId)), "No existe ese cliente");
       const { diagnosticId, closed, ...fields } = data;
+      if (fields.surveyEnabled === false) fields.surveyOpen = false;
+      if (fields.surveyOpen && !(fields.surveyEnabled ?? before.surveyEnabled)) throw new UserError("Este diagnóstico no usa encuesta");
       await tx
         .update(t.diagnostics)
         .set({ ...fields, ...(closed === undefined ? {} : { closedAt: closed ? new Date() : null, ...(closed ? { surveyOpen: false } : {}) }) })
         .where(eq(t.diagnostics.id, diagnosticId));
       const name = data.name ?? before.name;
+      if (data.surveyEnabled !== undefined && data.surveyEnabled !== before.surveyEnabled) await log("diagnostic.survey", `${actor.name} ${data.surveyEnabled ? "activó" : "desactivó"} la encuesta del diagnóstico de ${name}`, before.clientId);
       if (data.surveyOpen !== undefined && data.surveyOpen !== before.surveyOpen) await log("diagnostic.survey", `${actor.name} ${data.surveyOpen ? "abrió" : "cerró"} la encuesta del diagnóstico de ${name}`, before.clientId);
       else if (closed !== undefined) await log("diagnostic.close", `${actor.name} ${closed ? "cerró" : "reabrió"} el diagnóstico de ${name}`, before.clientId);
       else await log("diagnostic.update", `${actor.name} editó el diagnóstico de ${name}`, before.clientId);
@@ -104,7 +108,7 @@ export const submitSurvey = (db: Db, input: unknown) =>
   perform(db, null, { systemOnly: true, input, schema: z.object({ token: z.string().min(10).max(100), answer: surveySchema }) }, async (tx, data, log) => {
     const [diagnostic] = await tx.select().from(t.diagnostics).where(eq(t.diagnostics.surveyToken, data.token));
     if (!diagnostic) throw new UserError("Este enlace no es válido. Pedí el enlace nuevo a quien te lo mandó.");
-    if (!diagnostic.surveyOpen) throw new UserError("La encuesta está cerrada. Gracias igual.");
+    if (!diagnostic.surveyOpen || !diagnostic.surveyEnabled) throw new UserError("La encuesta está cerrada. Gracias igual.");
     const [response] = await tx
       .insert(t.surveyResponses)
       .values({ diagnosticId: diagnostic.id, person: data.answer.person, role: data.answer.role, onlyMe: data.answer.onlyMe })

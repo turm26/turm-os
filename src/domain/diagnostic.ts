@@ -192,17 +192,19 @@ export type SurveyTask = SurveyInput["tasks"][number];
 export const taskRowSchema = z.object({
   task: z.string().max(300).default(""),
   hoursPerWeek: z.string().max(20).default(""),
-  annoyance: z.string().max(1).default("3"),
+  annoyance: z.string().max(1).default(""),
   tool: z.string().max(200).default(""),
   friction: z.enum(["", "si", "no"]).default(""),
 });
 export type TaskRow = z.infer<typeof taskRowSchema>;
 export const taskRowsSchema = z.array(taskRowSchema).max(MAX_SURVEY_TASKS, `Hasta ${MAX_SURVEY_TASKS} tareas`).default([]);
-export const emptyTaskRow = (): TaskRow => ({ task: "", hoursPerWeek: "", annoyance: "3", tool: "", friction: "" });
+export const emptyTaskRow = (): TaskRow => ({ task: "", hoursPerWeek: "", annoyance: "", tool: "", friction: "" });
 
 /** Pasa las filas cargadas a tareas válidas, con el mismo criterio que la encuesta. */
 export function rowsToTasks(rows: TaskRow[]): { ok: true; tasks: SurveyTask[] } | { ok: false; message: string } {
   const filled = rows.filter((row) => row.task.trim());
+  const noAnnoyance = filled.find((row) => !row.annoyance);
+  if (noAnnoyance) return { ok: false, message: `En la tarea «${noAnnoyance.task.trim()}», marcá cuánto te molesta, de 1 a 5.` };
   const missing = filled.find((row) => !row.friction);
   if (missing) return { ok: false, message: `En la tarea «${missing.task.trim()}», respondé si seguido se traba o hay que rehacerla.` };
   const parsed = surveySchema.shape.tasks.safeParse(filled.map((row) => ({ task: row.task, hoursPerWeek: row.hoursPerWeek, annoyance: Number(row.annoyance), tool: row.tool, friction: row.friction === "si" })));

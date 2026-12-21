@@ -60,7 +60,7 @@ export default async function DiagnosticPage({ params, searchParams }: { params:
       <nav className="tabs" aria-label="Partes del diagnóstico">
         {VIEWS.map(([key, label]) => (
           <Link key={key} href={`/diagnosticos/${id}?vista=${key}`} aria-current={key === view ? "page" : undefined}>
-            {label}
+            {key === "encuesta" && !diagnostic.surveyEnabled ? "Tareas" : label}
             {key === "hallazgos" && detail.proposed.length > 0 && <span className="count">{detail.proposed.length}</span>}
           </Link>
         ))}
@@ -124,10 +124,16 @@ export default async function DiagnosticPage({ params, searchParams }: { params:
 
       {view === "encuesta" && (
         <>
-          <p className="muted" style={{ marginTop: 0 }}>
-            Acá se juntan las tareas con horas de la encuesta y de las entrevistas escritas. En un equipo chico alcanza con la entrevista escrita y la encuesta puede quedar cerrada; en empresas grandes, la encuesta llega a todos y la entrevista solo a quienes concentran el trabajo.
-          </p>
-          <SurveyLinkBox diagnosticId={id} url={surveyUrl} open={diagnostic.surveyOpen} />
+          {diagnostic.surveyEnabled ? (
+            <SurveyLinkBox diagnosticId={id} url={surveyUrl} open={diagnostic.surveyOpen} />
+          ) : (
+            <div className="row between card">
+              <p className="muted" style={{ margin: 0 }}>
+                Acá aparecen las tareas con horas que cada persona carga en su entrevista escrita. Este diagnóstico no usa encuesta; conviene sumarla en empresas grandes, para llegar a todos rápido.
+              </p>
+              <OpButton op="updateDiagnostic" input={{ diagnosticId: id, surveyEnabled: true }} label="Usar encuesta" done="Encuesta activada (cerrada)" />
+            </div>
+          )}
           <section style={{ marginTop: 28 }}>
             <h2>Tareas que más pesan</h2>
             <p className="muted">Peso = horas por semana × molestia, sumado entre quienes nombran la tarea. «Se traba» cuenta cuántos dijeron que seguido se traba, hay que rehacerla o depende de otro (calidad y velocidad). Las tareas escritas igual se juntan; las parecidas con otras palabras, no.</p>

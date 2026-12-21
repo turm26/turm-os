@@ -258,6 +258,8 @@ export const diagnostics = pgTable("diagnostics", {
   /** Parte secreta del enlace de la encuesta. */
   surveyToken: text("survey_token").notNull().unique(),
   surveyOpen: boolean("survey_open").notNull().default(false),
+  /** Si el diagnóstico usa encuesta (empresas grandes). En equipos chicos alcanza con la entrevista escrita. */
+  surveyEnabled: boolean("survey_enabled").notNull().default(false),
   /** Costo hora cargado promedio, en la moneda que se elija. Valor por defecto de cada caso. */
   costHour: doublePrecision("cost_hour").notNull().default(0),
   weeksPerYear: integer("weeks_per_year").notNull().default(46),

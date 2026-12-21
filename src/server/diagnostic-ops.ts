@@ -3,7 +3,7 @@ import { and, eq, inArray } from "drizzle-orm";
 import { z } from "zod";
 import type { Db, Tx } from "@/db/client";
 import * as t from "@/db/schema";
-import { CASE_STATE_LABEL, LENSES, MATURITY_DIMENSIONS, MAX_INTERVIEW_ATTEMPTS, MAX_TRANSCRIPT_CHARS, SOLUTIONS, initialLensScores, interviewRetryDelayMs, surveySchema, type FindingProposal, type Lens } from "@/domain/diagnostic";
+import { CASE_STATE_LABEL, LENSES, combinedInterviewText, writtenAnswersSchema, writtenMissing, type Followup, MATURITY_DIMENSIONS, MAX_INTERVIEW_ATTEMPTS, MAX_TRANSCRIPT_CHARS, SOLUTIONS, initialLensScores, interviewRetryDelayMs, surveySchema, type FindingProposal, type Lens } from "@/domain/diagnostic";
 import { UserError, optionalText, optionalUuid, perform, requiredText, uuidSchema, type Actor } from "./core";
 
 /**
@@ -107,9 +107,9 @@ export const submitSurvey = (db: Db, input: unknown) =>
     if (!diagnostic.surveyOpen) throw new UserError("La encuesta está cerrada. Gracias igual.");
     const [response] = await tx
       .insert(t.surveyResponses)
-      .values({ diagnosticId: diagnostic.id, person: data.answer.person, role: data.answer.role })
+      .values({ diagnosticId: diagnostic.id, person: data.answer.person, role: data.answer.role, onlyMe: data.answer.onlyMe })
       .returning({ id: t.surveyResponses.id });
-    await tx.insert(t.surveyTasks).values(data.answer.tasks.map((task) => ({ responseId: response!.id, diagnosticId: diagnostic.id, task: task.task, hoursPerWeek: task.hoursPerWeek, annoyance: task.annoyance })));
+    await tx.insert(t.surveyTasks).values(data.answer.tasks.map((task) => ({ responseId: response!.id, diagnosticId: diagnostic.id, task: task.task, hoursPerWeek: task.hoursPerWeek, annoyance: task.annoyance, tool: task.tool, friction: task.friction })));
     await log("survey.answer", `${data.answer.person} respondió la encuesta del diagnóstico de ${diagnostic.name}`, diagnostic.clientId);
     return { responseId: response!.id };
   });
@@ -339,3 +339,92 @@ export const deleteCase = (db: Db, actor: Actor, input: unknown) =>
     await log("case.delete", `${actor.name} borró el caso «${row.title}»`);
     return null;
   });
+
+// --- Entrevista escrita ---
+
+export const createWrittenInterview = (db: Db, actor: Actor, input: unknown) =>
+  perform(db, actor, { input, schema: z.object({ diagnosticId: uuidSchema, person: requiredText("el nombre de la persona", 120), role: optionalText(120) }) }, async (tx, data, log) => {
+    const diagnostic = await diagnosticOf(tx, data.diagnosticId);
+    const [row] = await tx.insert(t.writtenInterviews).values({ ...data, token: newToken(), createdById: actor.id }).returning({ id: t.writtenInterviews.id });
+    await log("written.create", `${actor.name} invitó a ${data.person} a la entrevista escrita (diagnóstico de ${diagnostic.name})`, diagnostic.clientId);
+    return { writtenId: row!.id };
+  });
+
+export const deleteWrittenInterview = (db: Db, actor: Actor, input: unknown) =>
+  perform(db, actor, { input, schema: z.object({ writtenId: uuidSchema }) }, async (tx, data, log) => {
+    const row = await one(tx.select().from(t.writtenInterviews).where(eq(t.writtenInterviews.id, data.writtenId)), "No existe esa entrevista escrita");
+    await tx.delete(t.writtenInterviews).where(eq(t.writtenInterviews.id, row.id));
+    await log("written.delete", `${actor.name} borró la entrevista escrita de ${row.person}`);
+    return null;
+  });
+
+/** Guardado desde el enlace personal (sin cuenta). Con submit, se envía y la IA prepara el seguimiento. */
+export const saveWrittenAnswers = (db: Db, input: unknown) =>
+  perform(
+    db,
+    null,
+    { systemOnly: true, input, schema: z.object({ token: z.string().min(10).max(100), answers: writtenAnswersSchema, submit: z.boolean().default(false) }) },
+    async (tx, data, log) => {
+      const [row] = await tx.select().from(t.writtenInterviews).where(eq(t.writtenInterviews.token, data.token));
+      if (!row) throw new UserError("Este enlace no es válido. Pedí el enlace nuevo a quien te lo mandó.");
+      if (row.submittedAt) throw new UserError("Ya enviaste tus respuestas. ¡Gracias!");
+      if (data.submit) {
+        const missing = writtenMissing(data.answers);
+        if (missing) throw new UserError(missing);
+      }
+      await tx
+        .update(t.writtenInterviews)
+        .set({ answers: data.answers, updatedAt: new Date(), ...(data.submit ? { submittedAt: new Date(), followupState: "pending" as const, attempts: 0, nextAttemptAt: new Date() } : {}) })
+        .where(eq(t.writtenInterviews.id, row.id));
+      if (data.submit) await log("written.submit", `${row.person} envió su entrevista escrita`);
+      return { savedAt: new Date().toISOString() };
+    },
+  );
+
+export const recordFollowups = (db: Db, input: { writtenId: string; ok: true; followups: Followup[]; inputTokens: number; outputTokens: number } | { writtenId: string; ok: false; error: string }) =>
+  perform(db, null, { systemOnly: true, input, schema: z.object({ writtenId: uuidSchema }).loose() }, async (tx, _data, log) => {
+    const row = await one(tx.select().from(t.writtenInterviews).where(eq(t.writtenInterviews.id, input.writtenId)), "No existe esa entrevista escrita");
+    if (row.followupState !== "pending") return null;
+    if (!input.ok) {
+      const failed = row.attempts >= MAX_INTERVIEW_ATTEMPTS;
+      await tx
+        .update(t.writtenInterviews)
+        .set({ followupState: failed ? "failed" : "pending", error: input.error.slice(0, 500), nextAttemptAt: new Date(Date.now() + interviewRetryDelayMs(row.attempts)) })
+        .where(eq(t.writtenInterviews.id, row.id));
+      if (failed) await log("written.failed", `La IA no pudo preparar el seguimiento de ${row.person}`);
+      return null;
+    }
+    await tx
+      .update(t.writtenInterviews)
+      .set({ followupState: "done", followups: input.followups, error: null, inputTokens: input.inputTokens, outputTokens: input.outputTokens })
+      .where(eq(t.writtenInterviews.id, row.id));
+    return null;
+  });
+
+export const retryFollowups = (db: Db, actor: Actor, input: unknown) =>
+  perform(db, actor, { input, schema: z.object({ writtenId: uuidSchema }) }, async (tx, data) => {
+    const row = await one(tx.select().from(t.writtenInterviews).where(eq(t.writtenInterviews.id, data.writtenId)), "No existe esa entrevista escrita");
+    if (row.followupState !== "failed") throw new UserError("El seguimiento no falló");
+    await tx.update(t.writtenInterviews).set({ followupState: "pending", attempts: 0, error: null, nextAttemptAt: new Date() }).where(eq(t.writtenInterviews.id, row.id));
+    return null;
+  });
+
+/** Junta lo escrito con la charla de seguimiento (si la hubo) y lo manda a buscar hallazgos. */
+export const finishWrittenInterview = (db: Db, actor: Actor, input: unknown) =>
+  perform(
+    db,
+    actor,
+    { input, schema: z.object({ writtenId: uuidSchema, call: z.string().trim().max(MAX_TRANSCRIPT_CHARS / 2, "La charla es demasiado larga").default(""), interviewDate: z.iso.date("Fecha inválida") }) },
+    async (tx, data, log) => {
+      const row = await one(tx.select().from(t.writtenInterviews).where(eq(t.writtenInterviews.id, data.writtenId)), "No existe esa entrevista escrita");
+      if (!row.submittedAt) throw new UserError(`${row.person} todavía no envió sus respuestas`);
+      if (row.interviewId) throw new UserError("Esta entrevista ya se mandó a buscar hallazgos");
+      const [interview] = await tx
+        .insert(t.interviews)
+        .values({ diagnosticId: row.diagnosticId, person: row.person, role: row.role, interviewDate: data.interviewDate, transcript: combinedInterviewText(row.answers, row.followups, data.call), createdById: actor.id })
+        .returning({ id: t.interviews.id });
+      await tx.update(t.writtenInterviews).set({ interviewId: interview!.id }).where(eq(t.writtenInterviews.id, row.id));
+      await log("written.finish", `${actor.name} mandó a la IA la entrevista de ${row.person} (escrita${data.call ? " + charla" : ""})`);
+      return { interviewId: interview!.id };
+    },
+  );

@@ -3,7 +3,7 @@ import { headers } from "next/headers";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { z } from "zod";
-import { CaseEditor, DiagnosticSettings, FindingCard, InterviewForm, ManualFindingForm, MaturityEditor, NewCaseForm, SurveyLinkBox } from "@/components/diagnostic";
+import { CaseEditor, DiagnosticSettings, FindingCard, InterviewForm, ManualFindingForm, MaturityEditor, NewCaseForm, NewWrittenForm, SurveyLinkBox, WrittenCard } from "@/components/diagnostic";
 import { LiveRefresh, OpButton } from "@/components/kit";
 import { getDb } from "@/db/client";
 import { publicOrigin } from "@/domain/request-guard";
@@ -32,8 +32,9 @@ export default async function DiagnosticPage({ params, searchParams }: { params:
   const view: View = VIEWS.some(([key]) => key === vista) ? (vista as View) : "resumen";
   const { diagnostic } = detail;
   const host = (await headers()).get("host") ?? "localhost:3100";
-  const surveyUrl = `${publicOrigin(host, process.env.APP_URL)}/encuesta/${diagnostic.surveyToken}`;
-  const waiting = detail.interviews.filter((row) => row.state === "pending");
+  const origin = publicOrigin(host, process.env.APP_URL);
+  const surveyUrl = `${origin}/encuesta/${diagnostic.surveyToken}`;
+  const waiting = [...detail.interviews.filter((row) => row.state === "pending"), ...detail.written.filter((row) => row.followupState === "pending")];
 
   return (
     <>
@@ -122,7 +123,7 @@ export default async function DiagnosticPage({ params, searchParams }: { params:
           <SurveyLinkBox diagnosticId={id} url={surveyUrl} open={diagnostic.surveyOpen} />
           <section style={{ marginTop: 28 }}>
             <h2>Tareas que más pesan</h2>
-            <p className="muted">Peso = horas por semana × molestia, sumado entre quienes nombran la tarea. Las tareas escritas igual se juntan; las parecidas con otras palabras, no.</p>
+            <p className="muted">Peso = horas por semana × molestia, sumado entre quienes nombran la tarea. «Se traba» cuenta cuántos dijeron que seguido se traba, hay que rehacerla o depende de otro (calidad y velocidad). Las tareas escritas igual se juntan; las parecidas con otras palabras, no.</p>
             {detail.surveyRanking.length === 0 ? (
               <div className="empty">Todavía no hay respuestas.</div>
             ) : (
@@ -134,6 +135,8 @@ export default async function DiagnosticPage({ params, searchParams }: { params:
                       <th>Horas/semana</th>
                       <th>Molestia promedio</th>
                       <th>Personas</th>
+                      <th>Se traba</th>
+                      <th>Dónde</th>
                       <th>Peso</th>
                     </tr>
                   </thead>
@@ -144,6 +147,8 @@ export default async function DiagnosticPage({ params, searchParams }: { params:
                         <td>{String(row.hoursPerWeek).replace(".", ",")}</td>
                         <td>{String(row.annoyance).replace(".", ",")}</td>
                         <td>{row.people}</td>
+                        <td>{row.frictions === 0 ? "No" : row.mentions === 1 ? <span className="pill coral">Sí</span> : <span className="pill coral">{row.frictions} de {row.mentions}</span>}</td>
+                        <td className="faint">{row.tools.join(", ")}</td>
                         <td>
                           <b>{String(row.weight).replace(".", ",")}</b>
                         </td>
@@ -151,6 +156,25 @@ export default async function DiagnosticPage({ params, searchParams }: { params:
                     ))}
                   </tbody>
                 </table>
+              </div>
+            )}
+          </section>
+          <section>
+            <h2>Lo que sabe hacer una sola persona</h2>
+            <p className="muted">Respuestas a «¿Qué tareas creés que sabés hacer solo vos en la empresa?». Es la señal de riesgo de persona clave: conviene preguntarlo de nuevo en la entrevista.</p>
+            {detail.onlyMe.length === 0 ? (
+              <div className="empty">Nadie nombró tareas que sepa hacer solo.</div>
+            ) : (
+              <div className="grid2">
+                {detail.onlyMe.map((row, index) => (
+                  <div key={index} className="card process hot">
+                    <b>
+                      {row.person}
+                      {row.role && <span className="faint"> · {row.role}</span>}
+                    </b>
+                    <p style={{ margin: "6px 0 0", whiteSpace: "pre-wrap" }}>{row.text}</p>
+                  </div>
+                ))}
               </div>
             )}
           </section>
@@ -172,7 +196,12 @@ export default async function DiagnosticPage({ params, searchParams }: { params:
                     <ul style={{ margin: 0, paddingLeft: 18 }}>
                       {response.tasks.map((task, index) => (
                         <li key={index}>
-                          {task.task} <span className="faint">· {String(task.hoursPerWeek).replace(".", ",")} h/sem · molestia {task.annoyance}</span>
+                          {task.task}{" "}
+                          <span className="faint">
+                            · {String(task.hoursPerWeek).replace(".", ",")} h/sem · molestia {task.annoyance}
+                            {task.tool && ` · en ${task.tool}`}
+                          </span>
+                          {task.friction && <span className="pill coral" style={{ marginLeft: 6 }}>Se traba</span>}
                         </li>
                       ))}
                     </ul>
@@ -186,9 +215,35 @@ export default async function DiagnosticPage({ params, searchParams }: { params:
 
       {view === "entrevistas" && (
         <>
-          <div className="grid2" style={{ alignItems: "start" }}>
-            <div className="card">
-              <h2 style={{ marginBottom: 12 }}>Cargar una entrevista</h2>
+          <section>
+            <h2>Entrevista en formato mixto</h2>
+            <ol className="method" style={{ marginBottom: 16 }}>
+              <li>
+                <b>1. Escrita.</b> <span className="muted">Creás un enlace por persona. Responde un cuestionario guiado, con ejemplos, en 2 o 3 días; se guarda solo.</span>
+              </li>
+              <li>
+                <b>2. Seguimiento.</b> <span className="muted">Al enviarla, la IA lee las respuestas y prepara de 3 a 6 preguntas sobre lo que quedó vago.</span>
+              </li>
+              <li>
+                <b>3. Charla de 15 minutos.</b> <span className="muted">Repreguntás eso por Meet y pegás la transcripción. Lo escrito y la charla van juntos a buscar hallazgos.</span>
+              </li>
+            </ol>
+            <div className="grid2" style={{ alignItems: "start" }}>
+              <div className="card">
+                <h3 style={{ marginBottom: 12 }}>Invitar a una persona</h3>
+                <NewWrittenForm diagnosticId={id} />
+              </div>
+              {detail.written.map((row) => (
+                <WrittenCard key={row.id} row={row} origin={origin} today={todayInZone()} />
+              ))}
+            </div>
+          </section>
+          <details className="card" style={{ marginTop: 28, marginBottom: 28 }}>
+            <summary>
+              <b>Cargar una entrevista sin parte escrita</b> <span className="faint">(por ejemplo, una charla de 30 minutos)</span>
+            </summary>
+          <div className="grid2" style={{ alignItems: "start", marginTop: 14 }}>
+            <div>
               <InterviewForm diagnosticId={id} today={todayInZone()} />
             </div>
             <div className="card stack">
@@ -215,6 +270,7 @@ export default async function DiagnosticPage({ params, searchParams }: { params:
               </p>
             </div>
           </div>
+          </details>
           <section>
             <h2>Entrevistas</h2>
             {waiting.length > 0 && <LiveRefresh />}

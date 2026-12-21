@@ -43,6 +43,20 @@
       "when": 1797868248731,
       "tag": "0005_diagnostico",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1797869429564,
+      "tag": "0006_encuesta_ampliada",
+      "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1797869509203,
+      "tag": "0007_entrevista_escrita",
+      "breakpoints": true
     }
   ]
 }

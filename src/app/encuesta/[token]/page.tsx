@@ -20,7 +20,7 @@ export default async function SurveyPage({ params }: { params: Promise<{ token: 
         <div>
           <h1>¿Qué tareas se repiten en tu semana?</h1>
           <p>
-            Encuesta para el diagnóstico de {survey.name}. Son 5 minutos. Contá las tareas que hacés todas las semanas, cuánto tiempo te llevan y cuánto te molestan. No hay respuestas buenas ni malas: sirve
+            Encuesta para el diagnóstico de {survey.name}. Son unos 7 minutos. Contá las tareas que hacés todas las semanas, cuánto tiempo te llevan, dónde las hacés, cuánto te molestan y si se traban. No hay respuestas buenas ni malas: sirve
             para saber qué ordenar, simplificar o automatizar primero.
           </p>
         </div>

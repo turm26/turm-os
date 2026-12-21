@@ -1,10 +1,10 @@
 import { eq } from "drizzle-orm";
 import { beforeEach, describe, expect, it } from "vitest";
 import * as t from "@/db/schema";
-import type { InterviewAnalyzer } from "@/server/diagnostic-ai";
-import { processPendingInterviews } from "@/server/diagnostic-ai";
+import type { FollowupWriter, InterviewAnalyzer } from "@/server/diagnostic-ai";
+import { processPendingFollowups, processPendingInterviews } from "@/server/diagnostic-ai";
 import * as diag from "@/server/diagnostic-ops";
-import { diagnosticDetail, diagnosticList, surveyByToken } from "@/server/diagnostic-queries";
+import { diagnosticDetail, diagnosticList, surveyByToken, writtenByToken } from "@/server/diagnostic-queries";
 import { freshWorld, must } from "../helpers/world";
 
 let world: Awaited<ReturnType<typeof freshWorld>>;
@@ -27,7 +27,7 @@ describe("diagnóstico de IA", () => {
     expect(await diag.submitSurvey(db, { token, answer })).toEqual({ ok: false, message: "La encuesta está cerrada. Gracias igual." });
     must(await diag.updateDiagnostic(db, actor, { diagnosticId, surveyOpen: true }));
     must(await diag.submitSurvey(db, { token, answer }));
-    must(await diag.submitSurvey(db, { token, answer: { person: "Juan", tasks: [{ task: "reporte mensual", hoursPerWeek: 2, annoyance: 3 }, { task: "Facturar", hoursPerWeek: 1, annoyance: 2 }] } }));
+    must(await diag.submitSurvey(db, { token, answer: { person: "Juan", onlyMe: "Configurar las conversiones", tasks: [{ task: "reporte mensual", hoursPerWeek: 2, annoyance: 3, tool: "Looker", friction: true }, { task: "Facturar", hoursPerWeek: 1, annoyance: 2 }] } }));
     expect(await diag.submitSurvey(db, { token: "otro-enlace-que-no-existe", answer })).toMatchObject({ ok: false });
     expect(await surveyByToken(db, token)).toEqual({ name: "Turm", open: true });
 
@@ -58,7 +58,8 @@ describe("diagnóstico de IA", () => {
     expect(seen[1]).toEqual(["Brief", "Reporte mensual"]);
 
     let detail = (await diagnosticDetail(db, diagnosticId))!;
-    expect(detail.surveyRanking[0]).toMatchObject({ task: "Reporte mensual", hoursPerWeek: 5, people: 2 });
+    expect(detail.surveyRanking[0]).toMatchObject({ task: "Reporte mensual", hoursPerWeek: 5, people: 2, frictions: 1, tools: ["Looker"] });
+    expect(detail.onlyMe).toEqual([{ person: "Juan", role: "", text: "Configurar las conversiones" }]);
     expect(detail.proposed).toHaveLength(4);
     must(await diag.setFindingsState(db, actor, { findingIds: detail.proposed.map((finding) => finding.id), state: "accepted" }));
 
@@ -100,5 +101,46 @@ describe("diagnóstico de IA", () => {
     const [row] = await db.select().from(t.interviews).where(eq(t.interviews.id, interviewId));
     expect(row).toMatchObject({ state: "failed", error: "sin conexión" });
     must(await diag.retryInterview(db, actor, { interviewId }));
+  });
+
+  it("entrevista mixta: escrita por enlace, repreguntas de la IA y charla corta", async () => {
+    const { db, memberActor: actor } = world;
+    const { diagnosticId } = must(await diag.createDiagnostic(db, actor, { name: "Turm" }));
+    const { writtenId } = must(await diag.createWrittenInterview(db, actor, { diagnosticId, person: "Ana", role: "Diseño" }));
+    const [row] = await db.select().from(t.writtenInterviews).where(eq(t.writtenInterviews.id, writtenId));
+    const token = row!.token;
+    expect(await writtenByToken(db, token)).toMatchObject({ person: "Ana", company: "Turm", submittedAt: null });
+
+    // Guarda solo, sin enviar; no se puede enviar incompleta.
+    must(await diag.saveWrittenAnswers(db, { token, answers: { repetidas: "Reportes de campañas" } }));
+    expect((await writtenByToken(db, token))!.answers).toMatchObject({ repetidas: "Reportes de campañas" });
+    expect(await diag.saveWrittenAnswers(db, { token, answers: { repetidas: "Reportes" }, submit: true })).toEqual({ ok: false, message: "Falta responder la pregunta 3" });
+    expect(await diag.finishWrittenInterview(db, actor, { writtenId, interviewDate: "2027-01-08" })).toMatchObject({ ok: false });
+
+    const answers = { repetidas: "Reportes de campañas", ultima_vez: "El jueves bajé los números de Meta y los pegué en la planilla", tiempos: "A veces mucho", rehacer: "Un posteo con precio viejo", solo_vos: "Las plantillas de Canva" };
+    must(await diag.saveWrittenAnswers(db, { token, answers, submit: true }));
+    expect(await diag.saveWrittenAnswers(db, { token, answers })).toEqual({ ok: false, message: "Ya enviaste tus respuestas. ¡Gracias!" });
+
+    // La IA prepara las repreguntas.
+    let seen = "";
+    const writer: FollowupWriter = async (written) => {
+      seen = written.answers.tiempos ?? "";
+      return { inputTokens: 800, outputTokens: 80, output: { questions: [{ question: "La última vez, ¿cuántas horas te llevó el reporte?", why: "«A veces mucho» no da un tiempo" }] } };
+    };
+    expect(await processPendingFollowups(writer, db)).toBe(1);
+    expect(seen).toBe("A veces mucho");
+    let detail = (await diagnosticDetail(db, diagnosticId))!;
+    expect(detail.written[0]).toMatchObject({ person: "Ana", followupState: "done", followups: [{ question: "La última vez, ¿cuántas horas te llevó el reporte?" }] });
+
+    // Lo escrito más la charla van a buscar hallazgos como una entrevista.
+    const { interviewId } = must(await diag.finishWrittenInterview(db, actor, { writtenId, interviewDate: "2027-01-08", call: "Ana: unas 3 horas por cliente, son 5 clientes." }));
+    expect(await diag.finishWrittenInterview(db, actor, { writtenId, interviewDate: "2027-01-08" })).toMatchObject({ ok: false });
+    const [interview] = await db.select().from(t.interviews).where(eq(t.interviews.id, interviewId));
+    expect(interview!.transcript).toContain("Las plantillas de Canva");
+    expect(interview!.transcript).toContain("unas 3 horas por cliente");
+    const analyzer: InterviewAnalyzer = async () => ({ model: "fake", inputTokens: 1000, outputTokens: 100, output: { findings: [] } });
+    expect(await processPendingInterviews(analyzer, db)).toBe(1);
+    detail = (await diagnosticDetail(db, diagnosticId))!;
+    expect(detail.aiCostUsd).toBeGreaterThan(0);
   });
 });

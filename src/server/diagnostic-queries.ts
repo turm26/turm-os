@@ -28,14 +28,25 @@ export async function surveyByToken(db: Db, token: string) {
   return row ?? null;
 }
 
+/** Lo que ve quien abre su enlace de entrevista escrita. */
+export async function writtenByToken(db: Db, token: string) {
+  if (!token || token.length > 100) return null;
+  const [row] = await db
+    .select({ person: t.writtenInterviews.person, answers: t.writtenInterviews.answers, submittedAt: t.writtenInterviews.submittedAt, company: t.diagnostics.name })
+    .from(t.writtenInterviews)
+    .innerJoin(t.diagnostics, eq(t.writtenInterviews.diagnosticId, t.diagnostics.id))
+    .where(eq(t.writtenInterviews.token, token));
+  return row ?? null;
+}
+
 export async function diagnosticDetail(db: Db, diagnosticId: string) {
   const [diagnostic] = await db.select().from(t.diagnostics).where(eq(t.diagnostics.id, diagnosticId));
   if (!diagnostic) return null;
-  const [client, responses, tasks, interviews, findings, cases] = await Promise.all([
+  const [client, responses, tasks, interviews, findings, cases, written] = await Promise.all([
     diagnostic.clientId ? db.select({ id: t.clients.id, name: t.clients.name }).from(t.clients).where(eq(t.clients.id, diagnostic.clientId)) : Promise.resolve([]),
     db.select().from(t.surveyResponses).where(eq(t.surveyResponses.diagnosticId, diagnosticId)).orderBy(desc(t.surveyResponses.createdAt)),
     db
-      .select({ responseId: t.surveyTasks.responseId, task: t.surveyTasks.task, hoursPerWeek: t.surveyTasks.hoursPerWeek, annoyance: t.surveyTasks.annoyance, person: t.surveyResponses.person })
+      .select({ responseId: t.surveyTasks.responseId, task: t.surveyTasks.task, hoursPerWeek: t.surveyTasks.hoursPerWeek, annoyance: t.surveyTasks.annoyance, tool: t.surveyTasks.tool, friction: t.surveyTasks.friction, person: t.surveyResponses.person })
       .from(t.surveyTasks)
       .innerJoin(t.surveyResponses, eq(t.surveyTasks.responseId, t.surveyResponses.id))
       .where(eq(t.surveyTasks.diagnosticId, diagnosticId)),
@@ -76,6 +87,7 @@ export async function diagnosticDetail(db: Db, diagnosticId: string) {
       .where(eq(t.findings.diagnosticId, diagnosticId))
       .orderBy(asc(t.findings.process), asc(t.findings.createdAt)),
     db.select().from(t.diagnosticCases).where(eq(t.diagnosticCases.diagnosticId, diagnosticId)).orderBy(asc(t.diagnosticCases.createdAt)),
+    db.select().from(t.writtenInterviews).where(eq(t.writtenInterviews.diagnosticId, diagnosticId)).orderBy(asc(t.writtenInterviews.createdAt)),
   ]);
 
   const accepted = findings.filter((finding) => finding.state === "accepted");
@@ -86,15 +98,19 @@ export async function diagnosticDetail(db: Db, diagnosticId: string) {
       findings: accepted.filter((finding) => finding.caseId === row.id).length,
     }))
     .sort((a, b) => Number(a.state === "discarded") - Number(b.state === "discarded") || b.result.score - a.result.score);
-  const usage = interviews.reduce((sum, row) => sum + estimateCostUsd(row.inputTokens, row.outputTokens), 0);
+  const usage =
+    interviews.reduce((sum, row) => sum + estimateCostUsd(row.inputTokens, row.outputTokens), 0) + written.reduce((sum, row) => sum + estimateCostUsd(row.inputTokens, row.outputTokens), 0);
 
   return {
     diagnostic,
     client: client[0] ?? null,
     responses: responses.map((response) => ({ ...response, tasks: tasks.filter((task) => task.responseId === response.id) })),
     surveyRanking: rankSurveyTasks(tasks),
+    /** Lo que cada persona cree que sabe hacer solo ella: señal de riesgo de persona clave. */
+    onlyMe: responses.filter((response) => response.onlyMe.trim()).map((response) => ({ person: response.person, role: response.role, text: response.onlyMe })),
     surveyHours: Math.round(tasks.reduce((sum, task) => sum + task.hoursPerWeek, 0) * 10) / 10,
     interviews,
+    written: written.map(({ answers, ...row }) => ({ ...row, answered: Object.values(answers).filter((value) => value.trim()).length, answers })),
     proposed: findings.filter((finding) => finding.state === "proposed"),
     accepted,
     discardedCount: findings.filter((finding) => finding.state === "discarded").length,

@@ -1,9 +1,9 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useMemo, useState, useTransition } from "react";
-import { CASE_STATE_LABEL, LENSES, LENS_LABEL, MATURITY_DIMENSIONS, MAX_SURVEY_TASKS, SOLUTIONS, SOLUTION_LABEL, computeCase, maturityIndex, maturityStage, money, type Lens, type Solution } from "@/domain/diagnostic";
-import { submitSurveyAction } from "@/server/actions";
+import { useEffect, useMemo, useRef, useState, useTransition } from "react";
+import { CASE_STATE_LABEL, LENSES, WRITTEN_QUESTIONS, writtenAsText, writtenMissing, type Followup, LENS_LABEL, MATURITY_DIMENSIONS, MAX_SURVEY_TASKS, SOLUTIONS, SOLUTION_LABEL, computeCase, maturityIndex, maturityStage, money, type Lens, type Solution } from "@/domain/diagnostic";
+import { saveWrittenAction, submitSurveyAction } from "@/server/actions";
 import { CopyButton, OpButton, OpForm, SaveSelect, useOp } from "./kit";
 
 const lensOptions = LENSES.map((lens) => ({ id: lens, name: LENS_LABEL[lens] }));
@@ -85,7 +85,7 @@ export function SurveyLinkBox({ diagnosticId, url, open }: { diagnosticId: strin
       </div>
       <div className="secret" style={{ overflowWrap: "anywhere" }}>{url}</div>
       <p className="faint" style={{ margin: 0 }}>
-        Se responde sin cuenta y en 5 minutos. Quien tiene el enlace puede responder: mandalo solo al equipo y cerrala cuando terminen.
+        Se responde sin cuenta y en unos 7 minutos. Quien tiene el enlace puede responder: mandalo solo al equipo y cerrala cuando terminen.
       </p>
       <div className="row">
         <CopyButton text={url} label="Copiar enlace" />
@@ -98,13 +98,14 @@ export function SurveyLinkBox({ diagnosticId, url, open }: { diagnosticId: strin
 
 // --- Encuesta pública ---
 
-type Row = { task: string; hoursPerWeek: string; annoyance: string };
-const emptyRow = (): Row => ({ task: "", hoursPerWeek: "", annoyance: "3" });
+type Row = { task: string; hoursPerWeek: string; annoyance: string; tool: string; friction: "" | "si" | "no" };
+const emptyRow = (): Row => ({ task: "", hoursPerWeek: "", annoyance: "3", tool: "", friction: "" });
 
 export function SurveyForm({ token, company }: { token: string; company: string }) {
   const [rows, setRows] = useState<Row[]>([emptyRow(), emptyRow(), emptyRow()]);
   const [person, setPerson] = useState("");
   const [role, setRole] = useState("");
+  const [onlyMe, setOnlyMe] = useState("");
   const [error, setError] = useState("");
   const [sent, setSent] = useState(false);
   const [pending, start] = useTransition();
@@ -124,9 +125,12 @@ export function SurveyForm({ token, company }: { token: string; company: string 
       onSubmit={(event) => {
         event.preventDefault();
         setError("");
-        const tasks = rows.filter((row) => row.task.trim()).map((row) => ({ task: row.task, hoursPerWeek: row.hoursPerWeek, annoyance: Number(row.annoyance) }));
+        const filled = rows.filter((row) => row.task.trim());
+        const missing = filled.findIndex((row) => !row.friction);
+        if (missing >= 0) return setError(`En la tarea «${filled[missing]!.task.trim()}», respondé si seguido se traba o hay que rehacerla.`);
+        const tasks = filled.map((row) => ({ task: row.task, hoursPerWeek: row.hoursPerWeek, annoyance: Number(row.annoyance), tool: row.tool, friction: row.friction === "si" }));
         start(async () => {
-          const result = await submitSurveyAction(token, { person, role, tasks }).catch(() => ({ ok: false as const, message: "No hay conexión. Probá de nuevo." }));
+          const result = await submitSurveyAction(token, { person, role, tasks, onlyMe }).catch(() => ({ ok: false as const, message: "No hay conexión. Probá de nuevo." }));
           if (!result.ok) return setError(result.message);
           setSent(true);
         });
@@ -153,6 +157,10 @@ export function SurveyForm({ token, company }: { token: string; company: string 
             </label>
             <div className="fields">
               <label>
+                ¿Dónde la hacés?
+                <input value={row.tool} onChange={(event) => set(index, "tool", event.target.value)} maxLength={200} placeholder="Ej.: planilla, Meta Ads, mail, WhatsApp" />
+              </label>
+              <label>
                 ¿Cuántas horas por semana te lleva?
                 <input value={row.hoursPerWeek} onChange={(event) => set(index, "hoursPerWeek", event.target.value)} inputMode="decimal" placeholder="Ej.: 3" required={Boolean(row.task.trim())} />
               </label>
@@ -167,6 +175,16 @@ export function SurveyForm({ token, company }: { token: string; company: string 
                 </div>
               </div>
             </div>
+            <div>
+              <span className="label">¿Seguido se traba, hay que rehacerla o depende de que otro te pase algo?</span>
+              <div className="scale" role="radiogroup" aria-label={`Si la tarea ${index + 1} se traba`}>
+                {(["si", "no"] as const).map((value) => (
+                  <button key={value} type="button" role="radio" aria-checked={row.friction === value} className={row.friction === value ? "on" : "ghost"} style={{ minWidth: 64 }} onClick={() => set(index, "friction", value)}>
+                    {value === "si" ? "Sí" : "No"}
+                  </button>
+                ))}
+              </div>
+            </div>
           </div>
         ))}
       </div>
@@ -177,6 +195,12 @@ export function SurveyForm({ token, company }: { token: string; company: string 
           </button>
         </div>
       )}
+      <div className="card stack">
+        <label>
+          ¿Qué tareas creés que sabés hacer solo vos en la empresa?
+          <textarea id="survey-only-me" value={onlyMe} onChange={(event) => setOnlyMe(event.target.value)} maxLength={1000} style={{ minHeight: 90 }} placeholder="Ej.: configurar las conversiones de Google Ads de un cliente. Si no hay ninguna, dejalo vacío." />
+        </label>
+      </div>
       {error && <p className="error">{error}</p>}
       <div>
         <button type="submit" disabled={pending}>
@@ -530,5 +554,194 @@ export function NewCaseForm({ diagnosticId }: { diagnosticId: string }) {
         </label>
       </div>
     </OpForm>
+  );
+}
+
+// --- Entrevista escrita ---
+
+/** Cuestionario guiado desde el enlace personal: guarda solo mientras se escribe y se envía al final. */
+export function WrittenForm({ token, person, company, initial }: { token: string; person: string; company: string; initial: Record<string, string> }) {
+  const [answers, setAnswers] = useState<Record<string, string>>(() => Object.fromEntries(WRITTEN_QUESTIONS.map((question) => [question.key, initial[question.key] ?? ""])));
+  const [status, setStatus] = useState<"saved" | "dirty" | "saving" | "error">("saved");
+  const [error, setError] = useState("");
+  const [sent, setSent] = useState(false);
+  const [pending, start] = useTransition();
+  const latest = useRef(answers);
+  latest.current = answers;
+
+  useEffect(() => {
+    if (status !== "dirty") return;
+    const timer = setTimeout(async () => {
+      setStatus("saving");
+      const result = await saveWrittenAction(token, latest.current, false).catch(() => ({ ok: false as const, message: "Sin conexión" }));
+      setStatus(result.ok ? "saved" : "error");
+    }, 1500);
+    return () => clearTimeout(timer);
+  }, [answers, status, token]);
+
+  if (sent) {
+    return (
+      <div className="card stack">
+        <h2>¡Gracias, {person}!</h2>
+        <p style={{ margin: 0 }}>Tus respuestas quedaron guardadas. En unos días vamos a tener una charla corta, de 15 minutos, para repreguntar lo que haga falta.</p>
+      </div>
+    );
+  }
+  let block = "";
+  return (
+    <form
+      className="stack"
+      onSubmit={(event) => {
+        event.preventDefault();
+        setError("");
+        const missing = writtenMissing(answers);
+        if (missing) return setError(missing);
+        start(async () => {
+          const result = await saveWrittenAction(token, answers, true).catch(() => ({ ok: false as const, message: "No hay conexión. Probá de nuevo." }));
+          if (!result.ok) return setError(result.message);
+          setSent(true);
+        });
+      }}
+    >
+      <p className="faint" aria-live="polite" style={{ margin: 0 }}>
+        {status === "saving" ? "Guardando…" : status === "error" ? "No se pudo guardar; seguí escribiendo y se reintenta." : status === "dirty" ? "Cambios sin guardar" : "Se guarda solo mientras escribís. Podés cerrar y seguir después con el mismo enlace."}
+      </p>
+      {WRITTEN_QUESTIONS.map((question, index) => {
+        const heading = question.block !== block ? question.block : null;
+        block = question.block;
+        return (
+          <div key={question.key} className="stack" style={{ gap: 8 }}>
+            {heading && <h2 style={{ marginTop: 10 }}>{heading}</h2>}
+            <div className="card survey-task">
+              <label>
+                {index + 1}. {question.question}
+                <textarea
+                  id={`written-${question.key}`}
+                  value={answers[question.key]}
+                  maxLength={4000}
+                  placeholder={question.example}
+                  style={{ minHeight: 110 }}
+                  onChange={(event) => {
+                    setAnswers({ ...answers, [question.key]: event.target.value });
+                    setStatus("dirty");
+                  }}
+                />
+              </label>
+            </div>
+          </div>
+        );
+      })}
+      {error && <p className="error">{error}</p>}
+      <div>
+        <button type="submit" disabled={pending}>
+          {pending ? "Enviando…" : "Enviar respuestas"}
+        </button>
+      </div>
+      <p className="faint" style={{ margin: 0 }}>Al enviar ya no se pueden cambiar. Lo que escribas lo lee quien lidera el diagnóstico de {company}.</p>
+    </form>
+  );
+}
+
+type Written = {
+  id: string;
+  person: string;
+  role: string;
+  token: string;
+  answers: Record<string, string>;
+  answered: number;
+  submittedAt: Date | null;
+  followupState: "pending" | "done" | "failed" | "discarded" | null;
+  followups: Followup[] | null;
+  error: string | null;
+  interviewId: string | null;
+};
+
+export function NewWrittenForm({ diagnosticId }: { diagnosticId: string }) {
+  return (
+    <OpForm op="createWrittenInterview" extra={{ diagnosticId }} submit="Crear enlace" done="Listo: copiá el enlace y mandáselo">
+      <div className="fields">
+        <label>
+          Persona
+          <input name="person" required maxLength={120} />
+        </label>
+        <label>
+          Rol
+          <input name="role" maxLength={120} />
+        </label>
+      </div>
+    </OpForm>
+  );
+}
+
+export function WrittenCard({ row, origin, today }: { row: Written; origin: string; today: string }) {
+  const url = `${origin}/entrevista/${row.token}`;
+  const { pending, call } = useOp();
+  const [callText, setCallText] = useState("");
+  const [date, setDate] = useState(today);
+  const step = row.interviewId ? 4 : !row.submittedAt ? 1 : row.followupState === "done" ? 3 : 2;
+  const followupText = (row.followups ?? []).map((item, index) => `${index + 1}. ${item.question}`).join("\n");
+  return (
+    <div className="card stack">
+      <div className="row between">
+        <b>
+          {row.person}
+          {row.role && <span className="faint"> · {row.role}</span>}
+        </b>
+        <span className={step === 4 ? "pill gray" : step === 3 ? "pill amber" : "pill"}>
+          {step === 1 ? `Respondiendo (${row.answered} de ${WRITTEN_QUESTIONS.length})` : step === 2 ? (row.followupState === "failed" ? "No se pudo preparar el seguimiento" : "La IA prepara el seguimiento") : step === 3 ? "Lista para la charla" : "En hallazgos"}
+        </span>
+      </div>
+      {step === 1 && (
+        <>
+          <div className="secret" style={{ overflowWrap: "anywhere" }}>{url}</div>
+          <div className="row">
+            <CopyButton text={url} label="Copiar enlace" />
+            <OpButton op="deleteWrittenInterview" input={{ writtenId: row.id }} label="Borrar" confirm="¿Borrar?" kind="danger" />
+          </div>
+        </>
+      )}
+      {row.followupState === "failed" && (
+        <div className="row">
+          <span className="faint">{row.error}</span>
+          <OpButton op="retryFollowups" input={{ writtenId: row.id }} label="Reintentar" kind="solid" />
+        </div>
+      )}
+      {row.submittedAt && (
+        <details>
+          <summary>Ver respuestas escritas</summary>
+          <div className="quote" style={{ marginTop: 8 }}>{writtenAsText(row.answers)}</div>
+        </details>
+      )}
+      {step === 3 && (
+        <>
+          <div>
+            <div className="row between">
+              <h3>Preguntas para la charla de 15 minutos</h3>
+              <CopyButton text={followupText} label="Copiar preguntas" />
+            </div>
+            <ol className="guide" style={{ marginTop: 8 }}>
+              {(row.followups ?? []).map((item, index) => (
+                <li key={index}>
+                  {item.question} <span className="faint">· {item.why}</span>
+                </li>
+              ))}
+            </ol>
+          </div>
+          <label>
+            Transcripción o notas de la charla (si no hubo charla, dejalo vacío)
+            <textarea value={callText} onChange={(event) => setCallText(event.target.value)} style={{ minHeight: 140 }} placeholder="Pegá la transcripción de Meet o las notas de Gemini." />
+          </label>
+          <div className="row">
+            <label style={{ maxWidth: 200 }}>
+              Fecha
+              <input type="date" value={date} onChange={(event) => setDate(event.target.value)} />
+            </label>
+            <button type="button" disabled={pending} style={{ alignSelf: "end" }} onClick={() => call("finishWrittenInterview", { writtenId: row.id, call: callText, interviewDate: date }, "Listo: la IA está buscando hallazgos")}>
+              {callText.trim() ? "Mandar escrito + charla a la IA" : "Mandar solo lo escrito a la IA"}
+            </button>
+          </div>
+        </>
+      )}
+    </div>
   );
 }

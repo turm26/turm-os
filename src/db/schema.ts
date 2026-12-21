@@ -280,6 +280,8 @@ export const surveyResponses = pgTable(
       .references(() => diagnostics.id, { onDelete: "cascade" }),
     person: text("person").notNull(),
     role: text("role").notNull().default(""),
+    /** Tareas que la persona cree que sabe hacer solo ella en la empresa. */
+    onlyMe: text("only_me").notNull().default(""),
     createdAt: createdAt(),
   },
   (table) => [index("survey_responses_diag_idx").on(table.diagnosticId)],
@@ -299,6 +301,10 @@ export const surveyTasks = pgTable(
     hoursPerWeek: doublePrecision("hours_per_week").notNull(),
     /** Cuánto le molesta, de 1 a 5. */
     annoyance: integer("annoyance").notNull(),
+    /** Dónde la hace: planilla, Meta Ads, mail, WhatsApp… */
+    tool: text("tool").notNull().default(""),
+    /** Seguido se traba, hay que rehacerla o depende de que otro le pase algo. */
+    friction: boolean("friction").notNull().default(false),
   },
   (table) => [index("survey_tasks_diag_idx").on(table.diagnosticId)],
 );
@@ -390,4 +396,39 @@ export const findings = pgTable(
     createdAt: createdAt(),
   },
   (table) => [index("findings_diag_idx").on(table.diagnosticId, table.state)],
+);
+
+/**
+ * Entrevista escrita: la persona responde un cuestionario guiado con su propio enlace, la IA
+ * prepara preguntas de seguimiento y después hay una charla corta. Lo escrito y la charla se
+ * juntan en una entrevista común (interviews) para sacar los hallazgos.
+ */
+export const writtenInterviews = pgTable(
+  "written_interviews",
+  {
+    id: id(),
+    diagnosticId: uuid("diagnostic_id")
+      .notNull()
+      .references(() => diagnostics.id, { onDelete: "cascade" }),
+    person: text("person").notNull(),
+    role: text("role").notNull().default(""),
+    /** Parte secreta del enlace personal. */
+    token: text("token").notNull().unique(),
+    answers: jsonb("answers").$type<Record<string, string>>().notNull().default({}),
+    submittedAt: timestamp("submitted_at", { withTimezone: true }),
+    /** Preguntas de seguimiento: pending mientras la IA las prepara, done cuando están. */
+    followupState: captureState("followup_state"),
+    followups: jsonb("followups").$type<{ question: string; why: string }[]>(),
+    attempts: integer("attempts").notNull().default(0),
+    nextAttemptAt: timestamp("next_attempt_at", { withTimezone: true }).notNull().defaultNow(),
+    error: text("error"),
+    inputTokens: integer("input_tokens").notNull().default(0),
+    outputTokens: integer("output_tokens").notNull().default(0),
+    /** La entrevista común que se armó con lo escrito y la charla. */
+    interviewId: uuid("interview_id").references(() => interviews.id, { onDelete: "set null" }),
+    createdById: uuid("created_by_id").references(() => users.id, { onDelete: "set null" }),
+    createdAt: createdAt(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [index("written_interviews_diag_idx").on(table.diagnosticId), index("written_interviews_queue_idx").on(table.followupState, table.nextAttemptAt)],
 );

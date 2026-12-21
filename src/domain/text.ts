@@ -49,3 +49,14 @@ export function clientForAddress(address: string | null | undefined, clients: { 
 
 /** Clave de un servicio de la tabla services (por ejemplo google_ads). */
 export type Service = string;
+
+/** Minutos que la IA suele tardar como máximo en leer algo en cola. */
+export const AI_SLOW_MINUTES = 10;
+
+/**
+ * Si algo de la cola de la IA ya falló una vez o espera hace más de lo normal.
+ * La app web no ve la clave de la IA (la tiene solo el worker), así que se mira la cola y no la configuración.
+ */
+export function aiLooksStuck(waiting: { attempts: number; since: Date | null }[], now = new Date()): boolean {
+  return waiting.some((item) => item.attempts > 0 || (item.since !== null && now.getTime() - item.since.getTime() > AI_SLOW_MINUTES * 60_000));
+}

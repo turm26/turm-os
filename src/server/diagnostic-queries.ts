@@ -58,6 +58,8 @@ export async function diagnosticDetail(db: Db, diagnosticId: string) {
         interviewDate: t.interviews.interviewDate,
         state: t.interviews.state,
         error: t.interviews.error,
+        attempts: t.interviews.attempts,
+        createdAt: t.interviews.createdAt,
         inputTokens: t.interviews.inputTokens,
         outputTokens: t.interviews.outputTokens,
         chars: sql<number>`length(${t.interviews.transcript})`,

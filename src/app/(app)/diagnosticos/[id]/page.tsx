@@ -8,7 +8,7 @@ import { LiveRefresh, OpButton } from "@/components/kit";
 import { getDb } from "@/db/client";
 import { publicOrigin } from "@/domain/request-guard";
 import { CASE_STATE_LABEL, LENSES, LENS_LABEL, SOLUTION_LABEL, money } from "@/domain/diagnostic";
-import { formatDate, formatDateTime, todayInZone } from "@/domain/text";
+import { aiLooksStuck, formatDate, formatDateTime, todayInZone } from "@/domain/text";
 import { diagnosticDetail } from "@/server/diagnostic-queries";
 import { pickers } from "@/server/queries";
 
@@ -35,6 +35,10 @@ export default async function DiagnosticPage({ params, searchParams }: { params:
   const origin = publicOrigin(host, process.env.APP_URL);
   const surveyUrl = `${origin}/encuesta/${diagnostic.surveyToken}`;
   const waiting = [...detail.interviews.filter((row) => row.state === "pending"), ...detail.written.filter((row) => row.followupState === "pending")];
+  const stuck = aiLooksStuck([
+    ...detail.interviews.filter((row) => row.state === "pending").map((row) => ({ attempts: row.attempts, since: row.createdAt })),
+    ...detail.written.filter((row) => row.followupState === "pending").map((row) => ({ attempts: row.attempts, since: row.submittedAt })),
+  ]);
 
   return (
     <>
@@ -274,7 +278,7 @@ export default async function DiagnosticPage({ params, searchParams }: { params:
           <section>
             <h2>Entrevistas</h2>
             {waiting.length > 0 && <LiveRefresh />}
-            {!process.env.ANTHROPIC_API_KEY && waiting.length > 0 && <p className="notice">Falta configurar la clave de la IA en el servidor: las entrevistas quedan esperando hasta que esté.</p>}
+            {stuck && <p className="notice">La IA está tardando más de lo normal. Lo reintenta sola; si sigue así, revisá que el worker esté andando y tenga la clave de la IA.</p>}
             {detail.interviews.length === 0 ? (
               <div className="empty">Todavía no hay entrevistas cargadas.</div>
             ) : (

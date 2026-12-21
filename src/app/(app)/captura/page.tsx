@@ -3,7 +3,7 @@ import { CaptureForm, ProposalCard } from "@/components/capture";
 import { LiveRefresh, OpButton } from "@/components/kit";
 import { getDb } from "@/db/client";
 import { SOURCE_LABEL } from "@/domain/capture";
-import { formatDateTime } from "@/domain/text";
+import { aiLooksStuck, formatDateTime } from "@/domain/text";
 import { captureInbox, captureUsageThisMonth, pickers } from "@/server/queries";
 
 export const metadata: Metadata = { title: "Captura · Turm OS" };
@@ -11,7 +11,7 @@ export const metadata: Metadata = { title: "Captura · Turm OS" };
 export default async function CapturePage() {
   const db = getDb();
   const [inbox, options, usage] = await Promise.all([captureInbox(db), pickers(db), captureUsageThisMonth(db)]);
-  const aiReady = Boolean(process.env.ANTHROPIC_API_KEY);
+  const stuck = aiLooksStuck(inbox.waiting.map((capture) => ({ attempts: capture.attempts, since: capture.createdAt })));
   return (
     <>
       <div className="head">
@@ -31,7 +31,7 @@ export default async function CapturePage() {
             <div className="card">
               <LiveRefresh />
               <h3>La IA está leyendo {inbox.waiting.length === 1 ? "1 texto" : `${inbox.waiting.length} textos`}…</h3>
-              {!aiReady && <p className="notice" style={{ marginTop: 8 }}>Falta configurar la clave de la IA en el servidor: los textos quedan esperando hasta que esté.</p>}
+              {stuck && <p className="notice" style={{ marginTop: 8 }}>La IA está tardando más de lo normal. Lo reintenta sola; si sigue así, revisá que el worker esté andando y tenga la clave de la IA.</p>}
               <ul>
                 {inbox.waiting.map((capture) => (
                   <li key={capture.id}>

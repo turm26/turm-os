@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { buildInterviewPrompt, combinedInterviewText, computeCase, toFollowups, writtenMissing, initialLensScores, maturityIndex, processMap, rankSurveyTasks, surveySchema, timeLens, toFindings, type CaseInput } from "@/domain/diagnostic";
 import { isPublicPath } from "@/domain/request-guard";
+import { aiLooksStuck } from "@/domain/text";
 
 const base: CaseInput = { hoursPerWeek: 4, people: 2, costHour: 10, weeksPerYear: 46, freedPct: 50, adoptionPct: 70, toolsMonthly: 20, maintenanceHours: 1, implementationCost: 600, quality: 3, speed: 2, growth: 1, keyPerson: 3, annoyance: 4, feasibility: 4, reuse: 3, risk: 2 };
 
@@ -110,5 +111,15 @@ describe("entrevista escrita", () => {
   it("deja pública solo la página con enlace de la entrevista", () => {
     expect(isPublicPath("/entrevista/abcdefghijklmnop")).toBe(true);
     expect(isPublicPath("/entrevista/corto")).toBe(false);
+  });
+});
+
+describe("aviso de IA demorada", () => {
+  it("avisa solo si algo ya falló o espera más de 10 minutos", () => {
+    const now = new Date("2027-01-05T12:00:00Z");
+    expect(aiLooksStuck([], now)).toBe(false);
+    expect(aiLooksStuck([{ attempts: 0, since: new Date("2027-01-05T11:55:00Z") }], now)).toBe(false);
+    expect(aiLooksStuck([{ attempts: 0, since: new Date("2027-01-05T11:45:00Z") }], now)).toBe(true);
+    expect(aiLooksStuck([{ attempts: 1, since: new Date("2027-01-05T11:59:00Z") }], now)).toBe(true);
   });
 });

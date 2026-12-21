@@ -177,10 +177,13 @@ export const surveySchema = z.object({
         task: z.string().trim().min(3, "Describí cada tarea en pocas palabras").max(300, "Una tarea es demasiado larga"),
         hoursPerWeek: hours,
         annoyance: z.coerce.number().int().min(1, "La molestia va de 1 a 5").max(5, "La molestia va de 1 a 5"),
+        tool: z.string().trim().max(200, "La respuesta de dónde la hacés es demasiado larga").default(""),
+        friction: z.boolean({ error: "Respondé si se traba o hay que rehacerla" }).default(false),
       }),
     )
     .min(1, "Cargá al menos una tarea")
     .max(MAX_SURVEY_TASKS, `Hasta ${MAX_SURVEY_TASKS} tareas`),
+  onlyMe: z.string().trim().max(1000, "La respuesta es demasiado larga").default(""),
 });
 export type SurveyInput = z.infer<typeof surveySchema>;
 
@@ -195,11 +198,13 @@ export const taskKey = (task: string) =>
     .trim();
 
 /** Peso de una tarea de la encuesta: horas por semana × molestia, sumado entre quienes la nombran. */
-export function rankSurveyTasks(rows: { task: string; hoursPerWeek: number; annoyance: number; person: string }[]) {
-  const groups = new Map<string, { task: string; hours: number; annoyanceSum: number; people: Set<string>; weight: number; mentions: number }>();
+export function rankSurveyTasks(rows: { task: string; hoursPerWeek: number; annoyance: number; person: string; tool?: string; friction?: boolean }[]) {
+  const groups = new Map<string, { task: string; hours: number; annoyanceSum: number; people: Set<string>; weight: number; mentions: number; frictions: number; tools: Map<string, string> }>();
   for (const row of rows) {
     const key = taskKey(row.task);
-    const group = groups.get(key) ?? { task: row.task.trim(), hours: 0, annoyanceSum: 0, people: new Set<string>(), weight: 0, mentions: 0 };
+    const group = groups.get(key) ?? { task: row.task.trim(), hours: 0, annoyanceSum: 0, people: new Set<string>(), weight: 0, mentions: 0, frictions: 0, tools: new Map<string, string>() };
+    if (row.friction) group.frictions += 1;
+    for (const tool of (row.tool ?? "").split(/[,;/]| y /)) if (tool.trim()) group.tools.set(taskKey(tool), tool.trim());
     group.hours += row.hoursPerWeek;
     group.annoyanceSum += row.annoyance;
     group.people.add(row.person.trim().toLowerCase());
@@ -208,7 +213,17 @@ export function rankSurveyTasks(rows: { task: string; hoursPerWeek: number; anno
     groups.set(key, group);
   }
   return [...groups.values()]
-    .map((group) => ({ task: group.task, hoursPerWeek: round1(group.hours), annoyance: round1(group.annoyanceSum / group.mentions), people: group.people.size, weight: round1(group.weight) }))
+    .map((group) => ({
+      task: group.task,
+      hoursPerWeek: round1(group.hours),
+      annoyance: round1(group.annoyanceSum / group.mentions),
+      people: group.people.size,
+      weight: round1(group.weight),
+      /** Cuántas de las menciones dicen que se traba, se rehace o depende de otro. */
+      frictions: group.frictions,
+      mentions: group.mentions,
+      tools: [...group.tools.values()],
+    }))
     .sort((a, b) => b.weight - a.weight);
 }
 

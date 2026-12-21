@@ -27,7 +27,7 @@ describe("diagnóstico de IA", () => {
     expect(await diag.submitSurvey(db, { token, answer })).toEqual({ ok: false, message: "La encuesta está cerrada. Gracias igual." });
     must(await diag.updateDiagnostic(db, actor, { diagnosticId, surveyOpen: true }));
     must(await diag.submitSurvey(db, { token, answer }));
-    must(await diag.submitSurvey(db, { token, answer: { person: "Juan", tasks: [{ task: "reporte mensual", hoursPerWeek: 2, annoyance: 3 }, { task: "Facturar", hoursPerWeek: 1, annoyance: 2 }] } }));
+    must(await diag.submitSurvey(db, { token, answer: { person: "Juan", onlyMe: "Configurar las conversiones", tasks: [{ task: "reporte mensual", hoursPerWeek: 2, annoyance: 3, tool: "Looker", friction: true }, { task: "Facturar", hoursPerWeek: 1, annoyance: 2 }] } }));
     expect(await diag.submitSurvey(db, { token: "otro-enlace-que-no-existe", answer })).toMatchObject({ ok: false });
     expect(await surveyByToken(db, token)).toEqual({ name: "Turm", open: true });
 
@@ -58,7 +58,8 @@ describe("diagnóstico de IA", () => {
     expect(seen[1]).toEqual(["Brief", "Reporte mensual"]);
 
     let detail = (await diagnosticDetail(db, diagnosticId))!;
-    expect(detail.surveyRanking[0]).toMatchObject({ task: "Reporte mensual", hoursPerWeek: 5, people: 2 });
+    expect(detail.surveyRanking[0]).toMatchObject({ task: "Reporte mensual", hoursPerWeek: 5, people: 2, frictions: 1, tools: ["Looker"] });
+    expect(detail.onlyMe).toEqual([{ person: "Juan", role: "", text: "Configurar las conversiones" }]);
     expect(detail.proposed).toHaveLength(4);
     must(await diag.setFindingsState(db, actor, { findingIds: detail.proposed.map((finding) => finding.id), state: "accepted" }));
 

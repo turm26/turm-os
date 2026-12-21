@@ -41,18 +41,19 @@ describe("fórmulas del método", () => {
 describe("encuesta", () => {
   it("valida y acepta horas con coma", () => {
     const parsed = surveySchema.parse({ person: "Ana", tasks: [{ task: "Reporte mensual", hoursPerWeek: "2,5", annoyance: "4" }] });
-    expect(parsed.tasks[0]).toEqual({ task: "Reporte mensual", hoursPerWeek: 2.5, annoyance: 4 });
+    expect(parsed.tasks[0]).toEqual({ task: "Reporte mensual", hoursPerWeek: 2.5, annoyance: 4, tool: "", friction: false });
+    expect(parsed.onlyMe).toBe("");
     expect(surveySchema.safeParse({ person: "Ana", tasks: [] }).success).toBe(false);
     expect(surveySchema.safeParse({ person: "Ana", tasks: [{ task: "x y z", hoursPerWeek: 99, annoyance: 3 }] }).success).toBe(false);
   });
 
   it("junta tareas escritas igual y ordena por horas × molestia", () => {
     const ranking = rankSurveyTasks([
-      { task: "Reporte mensual", hoursPerWeek: 3, annoyance: 5, person: "Ana" },
-      { task: "reporte  mensual.", hoursPerWeek: 2, annoyance: 3, person: "Juan" },
+      { task: "Reporte mensual", hoursPerWeek: 3, annoyance: 5, person: "Ana", tool: "Looker, planilla", friction: true },
+      { task: "reporte  mensual.", hoursPerWeek: 2, annoyance: 3, person: "Juan", tool: "planilla", friction: false },
       { task: "Facturar", hoursPerWeek: 1, annoyance: 2, person: "Ana" },
     ]);
-    expect(ranking[0]).toEqual({ task: "Reporte mensual", hoursPerWeek: 5, annoyance: 4, people: 2, weight: 21 });
+    expect(ranking[0]).toEqual({ task: "Reporte mensual", hoursPerWeek: 5, annoyance: 4, people: 2, weight: 21, frictions: 1, mentions: 2, tools: ["Looker", "planilla"] });
     expect(ranking[1]!.task).toBe("Facturar");
   });
 

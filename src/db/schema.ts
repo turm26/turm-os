@@ -280,6 +280,8 @@ export const surveyResponses = pgTable(
       .references(() => diagnostics.id, { onDelete: "cascade" }),
     person: text("person").notNull(),
     role: text("role").notNull().default(""),
+    /** Tareas que la persona cree que sabe hacer solo ella en la empresa. */
+    onlyMe: text("only_me").notNull().default(""),
     createdAt: createdAt(),
   },
   (table) => [index("survey_responses_diag_idx").on(table.diagnosticId)],
@@ -299,6 +301,10 @@ export const surveyTasks = pgTable(
     hoursPerWeek: doublePrecision("hours_per_week").notNull(),
     /** Cuánto le molesta, de 1 a 5. */
     annoyance: integer("annoyance").notNull(),
+    /** Dónde la hace: planilla, Meta Ads, mail, WhatsApp… */
+    tool: text("tool").notNull().default(""),
+    /** Seguido se traba, hay que rehacerla o depende de que otro le pase algo. */
+    friction: boolean("friction").notNull().default(false),
   },
   (table) => [index("survey_tasks_diag_idx").on(table.diagnosticId)],
 );

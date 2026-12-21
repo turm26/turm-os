@@ -107,9 +107,9 @@ export const submitSurvey = (db: Db, input: unknown) =>
     if (!diagnostic.surveyOpen) throw new UserError("La encuesta está cerrada. Gracias igual.");
     const [response] = await tx
       .insert(t.surveyResponses)
-      .values({ diagnosticId: diagnostic.id, person: data.answer.person, role: data.answer.role })
+      .values({ diagnosticId: diagnostic.id, person: data.answer.person, role: data.answer.role, onlyMe: data.answer.onlyMe })
       .returning({ id: t.surveyResponses.id });
-    await tx.insert(t.surveyTasks).values(data.answer.tasks.map((task) => ({ responseId: response!.id, diagnosticId: diagnostic.id, task: task.task, hoursPerWeek: task.hoursPerWeek, annoyance: task.annoyance })));
+    await tx.insert(t.surveyTasks).values(data.answer.tasks.map((task) => ({ responseId: response!.id, diagnosticId: diagnostic.id, task: task.task, hoursPerWeek: task.hoursPerWeek, annoyance: task.annoyance, tool: task.tool, friction: task.friction })));
     await log("survey.answer", `${data.answer.person} respondió la encuesta del diagnóstico de ${diagnostic.name}`, diagnostic.clientId);
     return { responseId: response!.id };
   });

@@ -35,7 +35,7 @@ export async function diagnosticDetail(db: Db, diagnosticId: string) {
     diagnostic.clientId ? db.select({ id: t.clients.id, name: t.clients.name }).from(t.clients).where(eq(t.clients.id, diagnostic.clientId)) : Promise.resolve([]),
     db.select().from(t.surveyResponses).where(eq(t.surveyResponses.diagnosticId, diagnosticId)).orderBy(desc(t.surveyResponses.createdAt)),
     db
-      .select({ responseId: t.surveyTasks.responseId, task: t.surveyTasks.task, hoursPerWeek: t.surveyTasks.hoursPerWeek, annoyance: t.surveyTasks.annoyance, person: t.surveyResponses.person })
+      .select({ responseId: t.surveyTasks.responseId, task: t.surveyTasks.task, hoursPerWeek: t.surveyTasks.hoursPerWeek, annoyance: t.surveyTasks.annoyance, tool: t.surveyTasks.tool, friction: t.surveyTasks.friction, person: t.surveyResponses.person })
       .from(t.surveyTasks)
       .innerJoin(t.surveyResponses, eq(t.surveyTasks.responseId, t.surveyResponses.id))
       .where(eq(t.surveyTasks.diagnosticId, diagnosticId)),
@@ -93,6 +93,8 @@ export async function diagnosticDetail(db: Db, diagnosticId: string) {
     client: client[0] ?? null,
     responses: responses.map((response) => ({ ...response, tasks: tasks.filter((task) => task.responseId === response.id) })),
     surveyRanking: rankSurveyTasks(tasks),
+    /** Lo que cada persona cree que sabe hacer solo ella: señal de riesgo de persona clave. */
+    onlyMe: responses.filter((response) => response.onlyMe.trim()).map((response) => ({ person: response.person, role: response.role, text: response.onlyMe })),
     surveyHours: Math.round(tasks.reduce((sum, task) => sum + task.hoursPerWeek, 0) * 10) / 10,
     interviews,
     proposed: findings.filter((finding) => finding.state === "proposed"),

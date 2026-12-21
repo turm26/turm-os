@@ -85,7 +85,7 @@ export function SurveyLinkBox({ diagnosticId, url, open }: { diagnosticId: strin
       </div>
       <div className="secret" style={{ overflowWrap: "anywhere" }}>{url}</div>
       <p className="faint" style={{ margin: 0 }}>
-        Se responde sin cuenta y en 5 minutos. Quien tiene el enlace puede responder: mandalo solo al equipo y cerrala cuando terminen.
+        Se responde sin cuenta y en unos 7 minutos. Quien tiene el enlace puede responder: mandalo solo al equipo y cerrala cuando terminen.
       </p>
       <div className="row">
         <CopyButton text={url} label="Copiar enlace" />
@@ -98,13 +98,14 @@ export function SurveyLinkBox({ diagnosticId, url, open }: { diagnosticId: strin
 
 // --- Encuesta pública ---
 
-type Row = { task: string; hoursPerWeek: string; annoyance: string };
-const emptyRow = (): Row => ({ task: "", hoursPerWeek: "", annoyance: "3" });
+type Row = { task: string; hoursPerWeek: string; annoyance: string; tool: string; friction: "" | "si" | "no" };
+const emptyRow = (): Row => ({ task: "", hoursPerWeek: "", annoyance: "3", tool: "", friction: "" });
 
 export function SurveyForm({ token, company }: { token: string; company: string }) {
   const [rows, setRows] = useState<Row[]>([emptyRow(), emptyRow(), emptyRow()]);
   const [person, setPerson] = useState("");
   const [role, setRole] = useState("");
+  const [onlyMe, setOnlyMe] = useState("");
   const [error, setError] = useState("");
   const [sent, setSent] = useState(false);
   const [pending, start] = useTransition();
@@ -124,9 +125,12 @@ export function SurveyForm({ token, company }: { token: string; company: string 
       onSubmit={(event) => {
         event.preventDefault();
         setError("");
-        const tasks = rows.filter((row) => row.task.trim()).map((row) => ({ task: row.task, hoursPerWeek: row.hoursPerWeek, annoyance: Number(row.annoyance) }));
+        const filled = rows.filter((row) => row.task.trim());
+        const missing = filled.findIndex((row) => !row.friction);
+        if (missing >= 0) return setError(`En la tarea «${filled[missing]!.task.trim()}», respondé si seguido se traba o hay que rehacerla.`);
+        const tasks = filled.map((row) => ({ task: row.task, hoursPerWeek: row.hoursPerWeek, annoyance: Number(row.annoyance), tool: row.tool, friction: row.friction === "si" }));
         start(async () => {
-          const result = await submitSurveyAction(token, { person, role, tasks }).catch(() => ({ ok: false as const, message: "No hay conexión. Probá de nuevo." }));
+          const result = await submitSurveyAction(token, { person, role, tasks, onlyMe }).catch(() => ({ ok: false as const, message: "No hay conexión. Probá de nuevo." }));
           if (!result.ok) return setError(result.message);
           setSent(true);
         });
@@ -153,6 +157,10 @@ export function SurveyForm({ token, company }: { token: string; company: string 
             </label>
             <div className="fields">
               <label>
+                ¿Dónde la hacés?
+                <input value={row.tool} onChange={(event) => set(index, "tool", event.target.value)} maxLength={200} placeholder="Ej.: planilla, Meta Ads, mail, WhatsApp" />
+              </label>
+              <label>
                 ¿Cuántas horas por semana te lleva?
                 <input value={row.hoursPerWeek} onChange={(event) => set(index, "hoursPerWeek", event.target.value)} inputMode="decimal" placeholder="Ej.: 3" required={Boolean(row.task.trim())} />
               </label>
@@ -167,6 +175,16 @@ export function SurveyForm({ token, company }: { token: string; company: string 
                 </div>
               </div>
             </div>
+            <div>
+              <span className="label">¿Seguido se traba, hay que rehacerla o depende de que otro te pase algo?</span>
+              <div className="scale" role="radiogroup" aria-label={`Si la tarea ${index + 1} se traba`}>
+                {(["si", "no"] as const).map((value) => (
+                  <button key={value} type="button" role="radio" aria-checked={row.friction === value} className={row.friction === value ? "on" : "ghost"} style={{ minWidth: 64 }} onClick={() => set(index, "friction", value)}>
+                    {value === "si" ? "Sí" : "No"}
+                  </button>
+                ))}
+              </div>
+            </div>
           </div>
         ))}
       </div>
@@ -177,6 +195,12 @@ export function SurveyForm({ token, company }: { token: string; company: string 
           </button>
         </div>
       )}
+      <div className="card stack">
+        <label>
+          ¿Qué tareas creés que sabés hacer solo vos en la empresa?
+          <textarea id="survey-only-me" value={onlyMe} onChange={(event) => setOnlyMe(event.target.value)} maxLength={1000} style={{ minHeight: 90 }} placeholder="Ej.: configurar las conversiones de Google Ads de un cliente. Si no hay ninguna, dejalo vacío." />
+        </label>
+      </div>
       {error && <p className="error">{error}</p>}
       <div>
         <button type="submit" disabled={pending}>

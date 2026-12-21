@@ -122,7 +122,7 @@ export default async function DiagnosticPage({ params, searchParams }: { params:
           <SurveyLinkBox diagnosticId={id} url={surveyUrl} open={diagnostic.surveyOpen} />
           <section style={{ marginTop: 28 }}>
             <h2>Tareas que más pesan</h2>
-            <p className="muted">Peso = horas por semana × molestia, sumado entre quienes nombran la tarea. Las tareas escritas igual se juntan; las parecidas con otras palabras, no.</p>
+            <p className="muted">Peso = horas por semana × molestia, sumado entre quienes nombran la tarea. «Se traba» cuenta cuántos dijeron que seguido se traba, hay que rehacerla o depende de otro (calidad y velocidad). Las tareas escritas igual se juntan; las parecidas con otras palabras, no.</p>
             {detail.surveyRanking.length === 0 ? (
               <div className="empty">Todavía no hay respuestas.</div>
             ) : (
@@ -134,6 +134,8 @@ export default async function DiagnosticPage({ params, searchParams }: { params:
                       <th>Horas/semana</th>
                       <th>Molestia promedio</th>
                       <th>Personas</th>
+                      <th>Se traba</th>
+                      <th>Dónde</th>
                       <th>Peso</th>
                     </tr>
                   </thead>
@@ -144,6 +146,8 @@ export default async function DiagnosticPage({ params, searchParams }: { params:
                         <td>{String(row.hoursPerWeek).replace(".", ",")}</td>
                         <td>{String(row.annoyance).replace(".", ",")}</td>
                         <td>{row.people}</td>
+                        <td>{row.frictions === 0 ? "No" : row.mentions === 1 ? <span className="pill coral">Sí</span> : <span className="pill coral">{row.frictions} de {row.mentions}</span>}</td>
+                        <td className="faint">{row.tools.join(", ")}</td>
                         <td>
                           <b>{String(row.weight).replace(".", ",")}</b>
                         </td>
@@ -151,6 +155,25 @@ export default async function DiagnosticPage({ params, searchParams }: { params:
                     ))}
                   </tbody>
                 </table>
+              </div>
+            )}
+          </section>
+          <section>
+            <h2>Lo que sabe hacer una sola persona</h2>
+            <p className="muted">Respuestas a «¿Qué tareas creés que sabés hacer solo vos en la empresa?». Es la señal de riesgo de persona clave: conviene preguntarlo de nuevo en la entrevista.</p>
+            {detail.onlyMe.length === 0 ? (
+              <div className="empty">Nadie nombró tareas que sepa hacer solo.</div>
+            ) : (
+              <div className="grid2">
+                {detail.onlyMe.map((row, index) => (
+                  <div key={index} className="card process hot">
+                    <b>
+                      {row.person}
+                      {row.role && <span className="faint"> · {row.role}</span>}
+                    </b>
+                    <p style={{ margin: "6px 0 0", whiteSpace: "pre-wrap" }}>{row.text}</p>
+                  </div>
+                ))}
               </div>
             )}
           </section>
@@ -172,7 +195,12 @@ export default async function DiagnosticPage({ params, searchParams }: { params:
                     <ul style={{ margin: 0, paddingLeft: 18 }}>
                       {response.tasks.map((task, index) => (
                         <li key={index}>
-                          {task.task} <span className="faint">· {String(task.hoursPerWeek).replace(".", ",")} h/sem · molestia {task.annoyance}</span>
+                          {task.task}{" "}
+                          <span className="faint">
+                            · {String(task.hoursPerWeek).replace(".", ",")} h/sem · molestia {task.annoyance}
+                            {task.tool && ` · en ${task.tool}`}
+                          </span>
+                          {task.friction && <span className="pill coral" style={{ marginLeft: 6 }}>Se traba</span>}
                         </li>
                       ))}
                     </ul>

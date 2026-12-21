@@ -50,6 +50,13 @@
       "when": 1797869429564,
       "tag": "0006_encuesta_ampliada",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1797869509203,
+      "tag": "0007_entrevista_escrita",
+      "breakpoints": true
     }
   ]
 }

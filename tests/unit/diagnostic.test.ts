@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildInterviewPrompt, computeCase, initialLensScores, maturityIndex, processMap, rankSurveyTasks, surveySchema, timeLens, toFindings, type CaseInput } from "@/domain/diagnostic";
+import { buildInterviewPrompt, combinedInterviewText, computeCase, toFollowups, writtenMissing, initialLensScores, maturityIndex, processMap, rankSurveyTasks, surveySchema, timeLens, toFindings, type CaseInput } from "@/domain/diagnostic";
 import { isPublicPath } from "@/domain/request-guard";
 
 const base: CaseInput = { hoursPerWeek: 4, people: 2, costHour: 10, weeksPerYear: 46, freedPct: 50, adoptionPct: 70, toolsMonthly: 20, maintenanceHours: 1, implementationCost: 600, quality: 3, speed: 2, growth: 1, keyPerson: 3, annoyance: 4, feasibility: 4, reuse: 3, risk: 2 };
@@ -84,5 +84,31 @@ describe("entrevistas", () => {
     expect(map[0]).toMatchObject({ process: "Brief", people: 2, becomesCase: true, solution: "ia" });
     expect(map[0]!.findings).toHaveLength(3);
     expect(map[1]).toMatchObject({ process: "Facturación", people: 1, becomesCase: false });
+  });
+});
+
+describe("entrevista escrita", () => {
+  it("pide las preguntas del proceso concreto antes de enviar", () => {
+    expect(writtenMissing({})).toBe("Falta responder la pregunta 2");
+    expect(writtenMissing({ repetidas: "Reportes", ultima_vez: "El jueves…", tiempos: "3 h", rehacer: "Un posteo" })).toBe("Falta responder la pregunta 8");
+    expect(writtenMissing({ repetidas: "Reportes", ultima_vez: "El jueves…", tiempos: "3 h", rehacer: "Un posteo", solo_vos: "Conversiones" })).toBeNull();
+  });
+
+  it("limpia las repreguntas y junta lo escrito con la charla", () => {
+    const followups = toFollowups({ questions: [{ question: " ¿Cuánto tardaste? ", why: "sin tiempo" }, { question: "¿cuánto tardaste?", why: "repetida" }, { question: "", why: "vacía" }] });
+    expect(followups).toEqual([{ question: "¿Cuánto tardaste?", why: "sin tiempo" }]);
+    const onlyWritten = combinedInterviewText({ repetidas: "Reportes" }, followups, "  ");
+    expect(onlyWritten).toContain("PARTE 1");
+    expect(onlyWritten).toContain("Reportes");
+    expect(onlyWritten).not.toContain("PARTE 2");
+    const both = combinedInterviewText({ repetidas: "Reportes" }, followups, "Tardé 3 horas.");
+    expect(both).toContain("PARTE 2. CHARLA DE SEGUIMIENTO");
+    expect(both).toContain("1. ¿Cuánto tardaste?");
+    expect(both).toContain("Tardé 3 horas.");
+  });
+
+  it("deja pública solo la página con enlace de la entrevista", () => {
+    expect(isPublicPath("/entrevista/abcdefghijklmnop")).toBe(true);
+    expect(isPublicPath("/entrevista/corto")).toBe(false);
   });
 });

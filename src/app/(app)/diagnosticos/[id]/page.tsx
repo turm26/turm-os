@@ -3,7 +3,7 @@ import { headers } from "next/headers";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { z } from "zod";
-import { CaseEditor, DiagnosticSettings, FindingCard, InterviewForm, ManualFindingForm, MaturityEditor, NewCaseForm, SurveyLinkBox } from "@/components/diagnostic";
+import { CaseEditor, DiagnosticSettings, FindingCard, InterviewForm, ManualFindingForm, MaturityEditor, NewCaseForm, NewWrittenForm, SurveyLinkBox, WrittenCard } from "@/components/diagnostic";
 import { LiveRefresh, OpButton } from "@/components/kit";
 import { getDb } from "@/db/client";
 import { publicOrigin } from "@/domain/request-guard";
@@ -32,8 +32,9 @@ export default async function DiagnosticPage({ params, searchParams }: { params:
   const view: View = VIEWS.some(([key]) => key === vista) ? (vista as View) : "resumen";
   const { diagnostic } = detail;
   const host = (await headers()).get("host") ?? "localhost:3100";
-  const surveyUrl = `${publicOrigin(host, process.env.APP_URL)}/encuesta/${diagnostic.surveyToken}`;
-  const waiting = detail.interviews.filter((row) => row.state === "pending");
+  const origin = publicOrigin(host, process.env.APP_URL);
+  const surveyUrl = `${origin}/encuesta/${diagnostic.surveyToken}`;
+  const waiting = [...detail.interviews.filter((row) => row.state === "pending"), ...detail.written.filter((row) => row.followupState === "pending")];
 
   return (
     <>
@@ -214,9 +215,35 @@ export default async function DiagnosticPage({ params, searchParams }: { params:
 
       {view === "entrevistas" && (
         <>
-          <div className="grid2" style={{ alignItems: "start" }}>
-            <div className="card">
-              <h2 style={{ marginBottom: 12 }}>Cargar una entrevista</h2>
+          <section>
+            <h2>Entrevista en formato mixto</h2>
+            <ol className="method" style={{ marginBottom: 16 }}>
+              <li>
+                <b>1. Escrita.</b> <span className="muted">Creás un enlace por persona. Responde un cuestionario guiado, con ejemplos, en 2 o 3 días; se guarda solo.</span>
+              </li>
+              <li>
+                <b>2. Seguimiento.</b> <span className="muted">Al enviarla, la IA lee las respuestas y prepara de 3 a 6 preguntas sobre lo que quedó vago.</span>
+              </li>
+              <li>
+                <b>3. Charla de 15 minutos.</b> <span className="muted">Repreguntás eso por Meet y pegás la transcripción. Lo escrito y la charla van juntos a buscar hallazgos.</span>
+              </li>
+            </ol>
+            <div className="grid2" style={{ alignItems: "start" }}>
+              <div className="card">
+                <h3 style={{ marginBottom: 12 }}>Invitar a una persona</h3>
+                <NewWrittenForm diagnosticId={id} />
+              </div>
+              {detail.written.map((row) => (
+                <WrittenCard key={row.id} row={row} origin={origin} today={todayInZone()} />
+              ))}
+            </div>
+          </section>
+          <details className="card" style={{ marginTop: 28, marginBottom: 28 }}>
+            <summary>
+              <b>Cargar una entrevista sin parte escrita</b> <span className="faint">(por ejemplo, una charla de 30 minutos)</span>
+            </summary>
+          <div className="grid2" style={{ alignItems: "start", marginTop: 14 }}>
+            <div>
               <InterviewForm diagnosticId={id} today={todayInZone()} />
             </div>
             <div className="card stack">
@@ -243,6 +270,7 @@ export default async function DiagnosticPage({ params, searchParams }: { params:
               </p>
             </div>
           </div>
+          </details>
           <section>
             <h2>Entrevistas</h2>
             {waiting.length > 0 && <LiveRefresh />}

@@ -6,7 +6,9 @@ import { getDb } from "@/db/client";
 import { changePassword, destroySession, logIn } from "./auth";
 import { actorOf, type Result } from "./core";
 import { clearLoginFailures, loginBlocked, recordLoginFailure } from "./login-throttle";
+import * as diag from "./diagnostic-ops";
 import * as ops from "./ops";
+import { surveyBlocked, recordSurveySubmission } from "./survey-throttle";
 import { clearSessionCookie, currentUser, sessionToken, setSessionCookie } from "./session";
 
 const UNAVAILABLE = "La base de datos no está disponible. Tus datos no se modificaron; probá de nuevo en un momento.";
@@ -41,6 +43,21 @@ const WEB_OPS = {
   updateNote: ops.updateNote,
   processNote: ops.processNote,
   deleteNote: ops.deleteNote,
+  createDiagnostic: diag.createDiagnostic,
+  updateDiagnostic: diag.updateDiagnostic,
+  renewSurveyLink: diag.renewSurveyLink,
+  deleteDiagnostic: diag.deleteDiagnostic,
+  deleteSurveyResponse: diag.deleteSurveyResponse,
+  createInterview: diag.createInterview,
+  retryInterview: diag.retryInterview,
+  deleteInterview: diag.deleteInterview,
+  updateFinding: diag.updateFinding,
+  setFindingsState: diag.setFindingsState,
+  createFinding: diag.createFinding,
+  createCaseFromProcess: diag.createCaseFromProcess,
+  createCase: diag.createCase,
+  updateCase: diag.updateCase,
+  deleteCase: diag.deleteCase,
 } as const;
 export type OpName = keyof typeof WEB_OPS;
 type OpValue<N extends OpName> = Awaited<ReturnType<(typeof WEB_OPS)[N]>> extends Result<infer V> ? V : never;
@@ -99,5 +116,20 @@ export async function changePasswordAction(current: string, next: string): Promi
   } catch (error) {
     console.error("Fallo al cambiar la contraseña:", (error as Error).message);
     return { ok: false, message: UNAVAILABLE };
+  }
+}
+
+/** Respuesta de la encuesta desde el enlace público: sin sesión, con límite por conexión. */
+export async function submitSurveyAction(token: string, answer: unknown): Promise<{ ok: true } | { ok: false; message: string }> {
+  try {
+    const address = (await headers()).get("x-forwarded-for")?.split(",")[0]?.trim() || "local";
+    if (surveyBlocked(address)) return { ok: false, message: "Se mandaron demasiadas respuestas desde esta conexión. Probá de nuevo en una hora." };
+    const result = await diag.submitSurvey(getDb(), { token: String(token), answer });
+    if (!result.ok) return result;
+    recordSurveySubmission(address);
+    return { ok: true };
+  } catch (error) {
+    console.error("Fallo al guardar una respuesta de la encuesta:", (error as Error).message);
+    return { ok: false, message: "No se pudo guardar. Probá de nuevo en un momento." };
   }
 }

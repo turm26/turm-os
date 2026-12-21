@@ -14,6 +14,7 @@ La oficina central privada de Turm. Guarda lo que Turm sabe y acuerda con cada c
 | **Captura** | Se pegan las notas de una reunión o un mail. La IA propone tareas y decisiones, con cliente, marca, servicio, responsable y fecha. Nada se crea sin aprobación. |
 | **Reuniones** | Anotador para reuniones presenciales: se elige cliente y marca y se escribe libre, estilo Notion (`## ` título, `- ` viñeta, `[] ` casilla), con guardado automático. «Procesar con IA» manda la nota a la Captura; la nota completa queda en la ficha del cliente con fecha y participantes. Sin grabación. |
 | **Para el Tablero** | Las tareas aprobadas, agrupadas por responsable, con el texto listo para copiar al proyecto del Tablero. |
+| **Diagnósticos** | Diagnóstico de IA por empresa (Turm primero, después clientes). Encuesta de 3 preguntas por enlace secreto sin cuenta, entrevistas que la IA convierte en tarjetas de hallazgo, mapa por proceso, casos con impacto en cinco valores (tiempo, calidad, velocidad, crecimiento, riesgo de persona clave), puntaje y ranking, e índice de madurez al inicio y al final. Ver abajo. |
 | **Equipo** | Las personas que pueden quedar a cargo de una tarea. No necesitan entrar a Turm OS. |
 | **Accesos** y **Registro de cambios** | Solo para el propietario: quién entra, y quién hizo qué y cuándo. |
 
@@ -24,6 +25,18 @@ La oficina central privada de Turm. Guarda lo que Turm sabe y acuerda con cada c
 3. **Responsable.** Si el texto nombra a alguien, se usa esa persona. Si no, se toma quien tiene asignado ese servicio en esa marca.
 
 Para aprobar una tarea hacen falta cliente, marca y responsable. Para aprobar una decisión alcanza con el cliente.
+
+## Diagnóstico de IA
+
+El método está explicado en la página «Método de diagnóstico de IA» del proyecto. En la app:
+
+1. **Encuesta.** Cada diagnóstico tiene un enlace `/encuesta/<código>` que se responde sin cuenta: nombre, rol y hasta 8 tareas con horas por semana y molestia de 1 a 5. Arranca cerrada; se abre y se cierra desde la pestaña Encuesta, y el enlace se puede cambiar (el anterior deja de andar). Hay un límite de 30 respuestas por hora por conexión. El ranking junta tareas escritas igual y ordena por horas × molestia.
+2. **Entrevistas.** Se pega la transcripción o las notas de Gemini. El `worker` la manda a la IA, que propone tarjetas de hallazgo: proceso, paso, problema, valor afectado, evidencia, frase textual, si depende de una persona, dónde están los datos y la solución sugerida según la escalera (eliminar, simplificar, estandarizar, automatizar con reglas, asistir con IA, agente). Nada entra al mapa sin aceptarlo.
+3. **Mapa por proceso.** Agrupa los hallazgos aceptados y cuenta personas distintas: con 2 o más, el proceso se marca para pasar a caso.
+4. **Casos.** Se arman desde el mapa (con puntajes iniciales según sus hallazgos) o a mano. Fórmulas en `src/domain/diagnostic.ts`: ahorro neto, recupero, impacto (valor más alto + 0,5 por cada otro con 3 o más, tope 5) y puntaje (0,40·Impacto + 0,30·Factibilidad + 0,15·Molestia + 0,15·Reutilización − 1) ÷ 4 × 100. Los pesos y cortes son hipótesis a recalibrar.
+5. **Madurez.** Seis dimensiones de 0 a 4 (estrategia, procesos, datos, herramientas, personas, gobierno), al inicio y al final.
+
+Borrar un diagnóstico es solo del propietario y se lleva encuesta, entrevistas, hallazgos y casos.
 
 ## IA y privacidad
 

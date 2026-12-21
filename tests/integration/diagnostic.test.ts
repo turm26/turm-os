@@ -1,0 +1,104 @@
+import { eq } from "drizzle-orm";
+import { beforeEach, describe, expect, it } from "vitest";
+import * as t from "@/db/schema";
+import type { InterviewAnalyzer } from "@/server/diagnostic-ai";
+import { processPendingInterviews } from "@/server/diagnostic-ai";
+import * as diag from "@/server/diagnostic-ops";
+import { diagnosticDetail, diagnosticList, surveyByToken } from "@/server/diagnostic-queries";
+import { freshWorld, must } from "../helpers/world";
+
+let world: Awaited<ReturnType<typeof freshWorld>>;
+beforeEach(async () => {
+  world = await freshWorld();
+});
+
+const transcript = "Entrevista con Ana. ".repeat(20) + "Lo que más odio es copiar los números de cuatro herramientas para el reporte mensual, me lleva tres horas por cliente.";
+
+describe("diagnóstico de IA", () => {
+  it("encuesta por enlace, entrevista con IA, mapa por proceso y ranking de casos", async () => {
+    const { db, memberActor: actor } = world;
+    const { diagnosticId } = must(await diag.createDiagnostic(db, actor, { name: "Turm", costHour: 10 }));
+    const [row] = await db.select().from(t.diagnostics).where(eq(t.diagnostics.id, diagnosticId));
+    const token = row!.surveyToken;
+    expect(token.length).toBeGreaterThanOrEqual(20);
+
+    // La encuesta arranca cerrada.
+    const answer = { person: "Ana", role: "Diseño", tasks: [{ task: "Reporte mensual", hoursPerWeek: "3", annoyance: 5 }] };
+    expect(await diag.submitSurvey(db, { token, answer })).toEqual({ ok: false, message: "La encuesta está cerrada. Gracias igual." });
+    must(await diag.updateDiagnostic(db, actor, { diagnosticId, surveyOpen: true }));
+    must(await diag.submitSurvey(db, { token, answer }));
+    must(await diag.submitSurvey(db, { token, answer: { person: "Juan", tasks: [{ task: "reporte mensual", hoursPerWeek: 2, annoyance: 3 }, { task: "Facturar", hoursPerWeek: 1, annoyance: 2 }] } }));
+    expect(await diag.submitSurvey(db, { token: "otro-enlace-que-no-existe", answer })).toMatchObject({ ok: false });
+    expect(await surveyByToken(db, token)).toEqual({ name: "Turm", open: true });
+
+    // Cambiar el enlace deja sin efecto el anterior.
+    must(await diag.renewSurveyLink(db, actor, { diagnosticId }));
+    expect(await surveyByToken(db, token)).toBeNull();
+
+    // Dos entrevistas: la IA propone hallazgos del mismo proceso.
+    expect(await diag.createInterview(db, actor, { diagnosticId, person: "Ana", interviewDate: "2027-01-05", transcript: "corto" })).toMatchObject({ ok: false });
+    must(await diag.createInterview(db, actor, { diagnosticId, person: "Ana", role: "Diseño", interviewDate: "2027-01-05", transcript }));
+    must(await diag.createInterview(db, actor, { diagnosticId, person: "Juan", interviewDate: "2027-01-06", transcript }));
+    const seen: string[][] = [];
+    const analyzer: InterviewAnalyzer = async (interview, known) => {
+      seen.push(known);
+      return {
+        model: "fake",
+        inputTokens: 1000,
+        outputTokens: 100,
+        output: {
+          findings: [
+            { process: interview.person === "Ana" ? "Reporte mensual" : "reporte mensual", step: "Juntar datos", problem: `Copia datos a mano (${interview.person})`, lens: "tiempo", evidence: "3 h por cliente", quote: "Lo que más odio", key_person: interview.person === "Juan", data_source: "Looker", solution: "automatizar" },
+            { process: "Brief", step: "", problem: "Falta información para arrancar", lens: "velocidad", evidence: "", quote: "", key_person: false, data_source: "", solution: "estandarizar" },
+          ],
+        },
+      };
+    };
+    expect(await processPendingInterviews(analyzer, db)).toBe(2);
+    expect(seen[1]).toEqual(["Brief", "Reporte mensual"]);
+
+    let detail = (await diagnosticDetail(db, diagnosticId))!;
+    expect(detail.surveyRanking[0]).toMatchObject({ task: "Reporte mensual", hoursPerWeek: 5, people: 2 });
+    expect(detail.proposed).toHaveLength(4);
+    must(await diag.setFindingsState(db, actor, { findingIds: detail.proposed.map((finding) => finding.id), state: "accepted" }));
+
+    detail = (await diagnosticDetail(db, diagnosticId))!;
+    const reporte = detail.map.find((group) => group.process === "Reporte mensual")!;
+    expect(reporte).toMatchObject({ people: 2, becomesCase: true, keyPerson: true });
+
+    const { caseId } = must(await diag.createCaseFromProcess(db, actor, { diagnosticId, process: "Reporte mensual" }));
+    must(await diag.updateCase(db, actor, { caseId, hoursPerWeek: 4, people: 2, toolsMonthly: 20, maintenanceHours: 1, implementationCost: 600, quality: 3, annoyance: 4, feasibility: 4, state: "pilot" }));
+    detail = (await diagnosticDetail(db, diagnosticId))!;
+    expect(detail.cases[0]).toMatchObject({ title: "Mejorar reporte mensual", solution: "automatizar", state: "pilot", keyPerson: 3, findings: 2 });
+    expect(detail.cases[0]!.result.score).toBe(71);
+    expect(detail.map.find((group) => group.process === "Reporte mensual")!.hasCase).toBe(true);
+    expect(detail.aiCostUsd).toBeGreaterThan(0);
+
+    must(await diag.updateDiagnostic(db, actor, { diagnosticId, maturityStart: { estrategia: 1, procesos: 1, datos: 2, herramientas: 2, personas: 2, gobierno: 1 } }));
+    expect((await diagnosticDetail(db, diagnosticId))!.maturity.start).toBe(38);
+
+    const [listed] = await diagnosticList(db);
+    expect(listed).toMatchObject({ name: "Turm", responses: 2, interviews: 2, cases: 1 });
+
+    // Borrar el diagnóstico es solo del propietario y se lleva todo.
+    expect(await diag.deleteDiagnostic(db, actor, { diagnosticId })).toEqual({ ok: false, message: "Solo el propietario puede hacer esto" });
+    must(await diag.deleteDiagnostic(db, world.ownerActor, { diagnosticId }));
+    expect(await db.select().from(t.findings)).toHaveLength(0);
+  });
+
+  it("una entrevista que falla se reintenta y después queda marcada", async () => {
+    const { db, memberActor: actor } = world;
+    const { diagnosticId } = must(await diag.createDiagnostic(db, actor, { name: "Acme" }));
+    const { interviewId } = must(await diag.createInterview(db, actor, { diagnosticId, person: "Ana", interviewDate: "2027-01-05", transcript }));
+    const broken: InterviewAnalyzer = async () => {
+      throw new Error("sin conexión");
+    };
+    for (let attempt = 0; attempt < 5; attempt++) {
+      await db.update(t.interviews).set({ nextAttemptAt: new Date(0) }).where(eq(t.interviews.id, interviewId));
+      await processPendingInterviews(broken, db);
+    }
+    const [row] = await db.select().from(t.interviews).where(eq(t.interviews.id, interviewId));
+    expect(row).toMatchObject({ state: "failed", error: "sin conexión" });
+    must(await diag.retryInterview(db, actor, { interviewId }));
+  });
+});

@@ -16,6 +16,7 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
     { href: "/reuniones", label: "Reuniones" },
     { href: "/captura", label: "Captura", count: stats.proposed },
     { href: "/tablero", label: "Para el Tablero", count: stats.toLoad },
+    { href: "/diagnosticos", label: "Diagnósticos" },
     { href: "/clientes", label: "Clientes", sep: true },
     { href: "/equipo", label: "Equipo" },
     ...(user.role === "owner"

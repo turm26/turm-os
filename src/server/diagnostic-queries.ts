@@ -32,7 +32,7 @@ export async function surveyByToken(db: Db, token: string) {
 export async function writtenByToken(db: Db, token: string) {
   if (!token || token.length > 100) return null;
   const [row] = await db
-    .select({ person: t.writtenInterviews.person, answers: t.writtenInterviews.answers, submittedAt: t.writtenInterviews.submittedAt, company: t.diagnostics.name })
+    .select({ person: t.writtenInterviews.person, answers: t.writtenInterviews.answers, tasks: t.writtenInterviews.tasks, submittedAt: t.writtenInterviews.submittedAt, company: t.diagnostics.name })
     .from(t.writtenInterviews)
     .innerJoin(t.diagnostics, eq(t.writtenInterviews.diagnosticId, t.diagnostics.id))
     .where(eq(t.writtenInterviews.token, token));

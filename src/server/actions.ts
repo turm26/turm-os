@@ -139,9 +139,9 @@ export async function submitSurveyAction(token: string, answer: unknown): Promis
 }
 
 /** Guardado de la entrevista escrita desde el enlace personal: sin sesión. */
-export async function saveWrittenAction(token: string, answers: unknown, submit: boolean): Promise<{ ok: true } | { ok: false; message: string }> {
+export async function saveWrittenAction(token: string, answers: unknown, tasks: unknown, submit: boolean): Promise<{ ok: true } | { ok: false; message: string }> {
   try {
-    const result = await diag.saveWrittenAnswers(getDb(), { token: String(token), answers, submit: Boolean(submit) });
+    const result = await diag.saveWrittenAnswers(getDb(), { token: String(token), answers, tasks, submit: Boolean(submit) });
     return result.ok ? { ok: true } : result;
   } catch (error) {
     console.error("Fallo al guardar una entrevista escrita:", (error as Error).message);

@@ -16,7 +16,7 @@ export const metadata: Metadata = { title: "Diagnóstico · Turm OS" };
 
 const VIEWS = [
   ["resumen", "Resumen"],
-  ["encuesta", "Encuesta"],
+  ["encuesta", "Tareas y encuesta"],
   ["entrevistas", "Entrevistas"],
   ["hallazgos", "Hallazgos y mapa"],
   ["casos", "Casos"],
@@ -70,7 +70,7 @@ export default async function DiagnosticPage({ params, searchParams }: { params:
         <>
           <div className="stats">
             <Link className="stat" href={`?vista=encuesta`}>
-              <b>{detail.responses.length}</b>respuestas de la encuesta
+              <b>{detail.responses.length}</b>personas con tareas cargadas
             </Link>
             <Link className="stat" href={`?vista=encuesta`}>
               <b>{String(detail.surveyHours).replace(".", ",")}</b>horas por semana relevadas
@@ -124,6 +124,9 @@ export default async function DiagnosticPage({ params, searchParams }: { params:
 
       {view === "encuesta" && (
         <>
+          <p className="muted" style={{ marginTop: 0 }}>
+            Acá se juntan las tareas con horas de la encuesta y de las entrevistas escritas. En un equipo chico alcanza con la entrevista escrita y la encuesta puede quedar cerrada; en empresas grandes, la encuesta llega a todos y la entrevista solo a quienes concentran el trabajo.
+          </p>
           <SurveyLinkBox diagnosticId={id} url={surveyUrl} open={diagnostic.surveyOpen} />
           <section style={{ marginTop: 28 }}>
             <h2>Tareas que más pesan</h2>
@@ -195,6 +198,7 @@ export default async function DiagnosticPage({ params, searchParams }: { params:
                         {response.person}
                         {response.role && <span className="faint"> · {response.role}</span>}
                       </b>
+                      {response.source === "entrevista" && <span className="pill">De la entrevista escrita</span>}
                       <OpButton op="deleteSurveyResponse" input={{ responseId: response.id }} label="Borrar" confirm="¿Borrar?" kind="danger" />
                     </div>
                     <ul style={{ margin: 0, paddingLeft: 18 }}>

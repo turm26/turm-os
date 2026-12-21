@@ -3,7 +3,7 @@ import { and, eq, inArray } from "drizzle-orm";
 import { z } from "zod";
 import type { Db, Tx } from "@/db/client";
 import * as t from "@/db/schema";
-import { CASE_STATE_LABEL, LENSES, combinedInterviewText, writtenAnswersSchema, writtenMissing, type Followup, MATURITY_DIMENSIONS, MAX_INTERVIEW_ATTEMPTS, MAX_TRANSCRIPT_CHARS, SOLUTIONS, initialLensScores, interviewRetryDelayMs, surveySchema, type FindingProposal, type Lens } from "@/domain/diagnostic";
+import { CASE_STATE_LABEL, LENSES, combinedInterviewText, rowsToTasks, taskRowsSchema, writtenAnswersSchema, writtenMissing, type Followup, MATURITY_DIMENSIONS, MAX_INTERVIEW_ATTEMPTS, MAX_TRANSCRIPT_CHARS, SOLUTIONS, initialLensScores, interviewRetryDelayMs, surveySchema, type FindingProposal, type Lens } from "@/domain/diagnostic";
 import { UserError, optionalText, optionalUuid, perform, requiredText, uuidSchema, type Actor } from "./core";
 
 /**
@@ -354,6 +354,7 @@ export const deleteWrittenInterview = (db: Db, actor: Actor, input: unknown) =>
   perform(db, actor, { input, schema: z.object({ writtenId: uuidSchema }) }, async (tx, data, log) => {
     const row = await one(tx.select().from(t.writtenInterviews).where(eq(t.writtenInterviews.id, data.writtenId)), "No existe esa entrevista escrita");
     await tx.delete(t.writtenInterviews).where(eq(t.writtenInterviews.id, row.id));
+    if (row.responseId) await tx.delete(t.surveyResponses).where(eq(t.surveyResponses.id, row.responseId));
     await log("written.delete", `${actor.name} borró la entrevista escrita de ${row.person}`);
     return null;
   });
@@ -363,18 +364,28 @@ export const saveWrittenAnswers = (db: Db, input: unknown) =>
   perform(
     db,
     null,
-    { systemOnly: true, input, schema: z.object({ token: z.string().min(10).max(100), answers: writtenAnswersSchema, submit: z.boolean().default(false) }) },
+    { systemOnly: true, input, schema: z.object({ token: z.string().min(10).max(100), answers: writtenAnswersSchema, tasks: taskRowsSchema, submit: z.boolean().default(false) }) },
     async (tx, data, log) => {
       const [row] = await tx.select().from(t.writtenInterviews).where(eq(t.writtenInterviews.token, data.token));
       if (!row) throw new UserError("Este enlace no es válido. Pedí el enlace nuevo a quien te lo mandó.");
       if (row.submittedAt) throw new UserError("Ya enviaste tus respuestas. ¡Gracias!");
+      let responseId: string | null = null;
       if (data.submit) {
+        const tasks = rowsToTasks(data.tasks);
+        if (!tasks.ok) throw new UserError(tasks.message);
         const missing = writtenMissing(data.answers);
         if (missing) throw new UserError(missing);
+        // Las tareas entran al ranking y a los casos igual que las de la encuesta.
+        const [response] = await tx
+          .insert(t.surveyResponses)
+          .values({ diagnosticId: row.diagnosticId, person: row.person, role: row.role, onlyMe: data.answers.solo_vos.trim().slice(0, 1000), source: "entrevista" })
+          .returning({ id: t.surveyResponses.id });
+        responseId = response!.id;
+        await tx.insert(t.surveyTasks).values(tasks.tasks.map((task) => ({ responseId: response!.id, diagnosticId: row.diagnosticId, ...task })));
       }
       await tx
         .update(t.writtenInterviews)
-        .set({ answers: data.answers, updatedAt: new Date(), ...(data.submit ? { submittedAt: new Date(), followupState: "pending" as const, attempts: 0, nextAttemptAt: new Date() } : {}) })
+        .set({ answers: data.answers, tasks: data.tasks, updatedAt: new Date(), ...(data.submit ? { responseId, submittedAt: new Date(), followupState: "pending" as const, attempts: 0, nextAttemptAt: new Date() } : {}) })
         .where(eq(t.writtenInterviews.id, row.id));
       if (data.submit) await log("written.submit", `${row.person} envió su entrevista escrita`);
       return { savedAt: new Date().toISOString() };
@@ -419,9 +430,10 @@ export const finishWrittenInterview = (db: Db, actor: Actor, input: unknown) =>
       const row = await one(tx.select().from(t.writtenInterviews).where(eq(t.writtenInterviews.id, data.writtenId)), "No existe esa entrevista escrita");
       if (!row.submittedAt) throw new UserError(`${row.person} todavía no envió sus respuestas`);
       if (row.interviewId) throw new UserError("Esta entrevista ya se mandó a buscar hallazgos");
+      const taskList = rowsToTasks(row.tasks);
       const [interview] = await tx
         .insert(t.interviews)
-        .values({ diagnosticId: row.diagnosticId, person: row.person, role: row.role, interviewDate: data.interviewDate, transcript: combinedInterviewText(row.answers, row.followups, data.call), createdById: actor.id })
+        .values({ diagnosticId: row.diagnosticId, person: row.person, role: row.role, interviewDate: data.interviewDate, transcript: combinedInterviewText(row.answers, row.followups, data.call, taskList.ok ? taskList.tasks : []), createdById: actor.id })
         .returning({ id: t.interviews.id });
       await tx.update(t.writtenInterviews).set({ interviewId: interview!.id }).where(eq(t.writtenInterviews.id, row.id));
       await log("written.finish", `${actor.name} mandó a la IA la entrevista de ${row.person} (escrita${data.call ? " + charla" : ""})`);

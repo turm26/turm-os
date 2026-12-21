@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildInterviewPrompt, combinedInterviewText, computeCase, toFollowups, writtenMissing, initialLensScores, maturityIndex, processMap, rankSurveyTasks, surveySchema, timeLens, toFindings, type CaseInput } from "@/domain/diagnostic";
+import { buildInterviewPrompt, combinedInterviewText, rowsToTasks, computeCase, toFollowups, writtenMissing, initialLensScores, maturityIndex, processMap, rankSurveyTasks, surveySchema, timeLens, toFindings, type CaseInput } from "@/domain/diagnostic";
 import { isPublicPath } from "@/domain/request-guard";
 import { aiLooksStuck } from "@/domain/text";
 
@@ -121,5 +121,14 @@ describe("aviso de IA demorada", () => {
     expect(aiLooksStuck([{ attempts: 0, since: new Date("2027-01-05T11:55:00Z") }], now)).toBe(false);
     expect(aiLooksStuck([{ attempts: 0, since: new Date("2027-01-05T11:45:00Z") }], now)).toBe(true);
     expect(aiLooksStuck([{ attempts: 1, since: new Date("2027-01-05T11:59:00Z") }], now)).toBe(true);
+  });
+});
+
+describe("tareas cargadas a mano", () => {
+  it("valida igual en la encuesta y en la entrevista escrita", () => {
+    const row = { task: "Reporte", hoursPerWeek: "2", annoyance: "4", tool: "", friction: "no" as const };
+    expect(rowsToTasks([row, { ...row, task: " " }])).toEqual({ ok: true, tasks: [{ task: "Reporte", hoursPerWeek: 2, annoyance: 4, tool: "", friction: false }] });
+    expect(rowsToTasks([{ ...row, friction: "" }])).toEqual({ ok: false, message: "En la tarea «Reporte», respondé si seguido se traba o hay que rehacerla." });
+    expect(rowsToTasks([{ ...row, hoursPerWeek: "" }])).toMatchObject({ ok: false });
   });
 });

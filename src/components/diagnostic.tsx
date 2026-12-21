@@ -2,7 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState, useTransition } from "react";
-import { CASE_STATE_LABEL, LENSES, WRITTEN_QUESTIONS, writtenAsText, writtenMissing, type Followup, LENS_LABEL, MATURITY_DIMENSIONS, MAX_SURVEY_TASKS, SOLUTIONS, SOLUTION_LABEL, computeCase, maturityIndex, maturityStage, money, type Lens, type Solution } from "@/domain/diagnostic";
+import { CASE_STATE_LABEL, LENSES, WRITTEN_QUESTIONS, emptyTaskRow, rowsToTasks, type TaskRow, writtenAsText, writtenMissing, type Followup, LENS_LABEL, MATURITY_DIMENSIONS, MAX_SURVEY_TASKS, SOLUTIONS, SOLUTION_LABEL, computeCase, maturityIndex, maturityStage, money, type Lens, type Solution } from "@/domain/diagnostic";
 import { saveWrittenAction, submitSurveyAction } from "@/server/actions";
 import { CopyButton, OpButton, OpForm, SaveSelect, useOp } from "./kit";
 
@@ -98,56 +98,13 @@ export function SurveyLinkBox({ diagnosticId, url, open }: { diagnosticId: strin
 
 // --- Encuesta pública ---
 
-type Row = { task: string; hoursPerWeek: string; annoyance: string; tool: string; friction: "" | "si" | "no" };
-const emptyRow = (): Row => ({ task: "", hoursPerWeek: "", annoyance: "3", tool: "", friction: "" });
+type Row = TaskRow;
+const emptyRow = emptyTaskRow;
 
-export function SurveyForm({ token, company }: { token: string; company: string }) {
-  const [rows, setRows] = useState<Row[]>([emptyRow(), emptyRow(), emptyRow()]);
-  const [person, setPerson] = useState("");
-  const [role, setRole] = useState("");
-  const [onlyMe, setOnlyMe] = useState("");
-  const [error, setError] = useState("");
-  const [sent, setSent] = useState(false);
-  const [pending, start] = useTransition();
-  const set = (index: number, field: keyof Row, value: string) => setRows(rows.map((row, i) => (i === index ? { ...row, [field]: value } : row)));
-
-  if (sent) {
-    return (
-      <div className="card stack">
-        <h2>¡Gracias, {person}!</h2>
-        <p style={{ margin: 0 }}>Tus respuestas quedaron guardadas. Con ellas vamos a ver qué tareas conviene ordenar, simplificar o automatizar en {company}.</p>
-      </div>
-    );
-  }
+function TaskRows({ rows, onChange }: { rows: Row[]; onChange: (rows: Row[]) => void }) {
+  const set = (index: number, field: keyof Row, value: string) => onChange(rows.map((row, i) => (i === index ? { ...row, [field]: value } : row)));
   return (
-    <form
-      className="stack"
-      onSubmit={(event) => {
-        event.preventDefault();
-        setError("");
-        const filled = rows.filter((row) => row.task.trim());
-        const missing = filled.findIndex((row) => !row.friction);
-        if (missing >= 0) return setError(`En la tarea «${filled[missing]!.task.trim()}», respondé si seguido se traba o hay que rehacerla.`);
-        const tasks = filled.map((row) => ({ task: row.task, hoursPerWeek: row.hoursPerWeek, annoyance: Number(row.annoyance), tool: row.tool, friction: row.friction === "si" }));
-        start(async () => {
-          const result = await submitSurveyAction(token, { person, role, tasks, onlyMe }).catch(() => ({ ok: false as const, message: "No hay conexión. Probá de nuevo." }));
-          if (!result.ok) return setError(result.message);
-          setSent(true);
-        });
-      }}
-    >
-      <div className="card stack">
-        <div className="fields">
-          <label>
-            Tu nombre
-            <input id="survey-person" value={person} onChange={(event) => setPerson(event.target.value)} required maxLength={120} autoComplete="name" />
-          </label>
-          <label>
-            Tu rol o área
-            <input id="survey-role" value={role} onChange={(event) => setRole(event.target.value)} maxLength={120} placeholder="Diseño, paid media, administración…" />
-          </label>
-        </div>
-      </div>
+    <>
       <div className="stack">
         {rows.map((row, index) => (
           <div key={index} className="card stack survey-task">
@@ -162,7 +119,7 @@ export function SurveyForm({ token, company }: { token: string; company: string 
               </label>
               <label>
                 ¿Cuántas horas por semana te lleva?
-                <input value={row.hoursPerWeek} onChange={(event) => set(index, "hoursPerWeek", event.target.value)} inputMode="decimal" placeholder="Ej.: 3" required={Boolean(row.task.trim())} />
+                <input value={row.hoursPerWeek} onChange={(event) => set(index, "hoursPerWeek", event.target.value)} inputMode="decimal" placeholder="Ej.: 3 (si es mensual, dividí por 4)" required={Boolean(row.task.trim())} />
               </label>
               <div>
                 <span className="label">¿Cuánto te molesta? (1 nada, 5 mucho)</span>
@@ -190,11 +147,61 @@ export function SurveyForm({ token, company }: { token: string; company: string 
       </div>
       {rows.length < MAX_SURVEY_TASKS && (
         <div>
-          <button type="button" className="ghost" onClick={() => setRows([...rows, emptyRow()])}>
+          <button type="button" className="ghost" onClick={() => onChange([...rows, emptyRow()])}>
             Agregar otra tarea
           </button>
         </div>
       )}
+    </>
+  );
+}
+
+export function SurveyForm({ token, company }: { token: string; company: string }) {
+  const [rows, setRows] = useState<Row[]>([emptyRow(), emptyRow(), emptyRow()]);
+  const [person, setPerson] = useState("");
+  const [role, setRole] = useState("");
+  const [onlyMe, setOnlyMe] = useState("");
+  const [error, setError] = useState("");
+  const [sent, setSent] = useState(false);
+  const [pending, start] = useTransition();
+
+  if (sent) {
+    return (
+      <div className="card stack">
+        <h2>¡Gracias, {person}!</h2>
+        <p style={{ margin: 0 }}>Tus respuestas quedaron guardadas. Con ellas vamos a ver qué tareas conviene ordenar, simplificar o automatizar en {company}.</p>
+      </div>
+    );
+  }
+  return (
+    <form
+      className="stack"
+      onSubmit={(event) => {
+        event.preventDefault();
+        setError("");
+        const checked = rowsToTasks(rows);
+        if (!checked.ok) return setError(checked.message);
+        const tasks = checked.tasks;
+        start(async () => {
+          const result = await submitSurveyAction(token, { person, role, tasks, onlyMe }).catch(() => ({ ok: false as const, message: "No hay conexión. Probá de nuevo." }));
+          if (!result.ok) return setError(result.message);
+          setSent(true);
+        });
+      }}
+    >
+      <div className="card stack">
+        <div className="fields">
+          <label>
+            Tu nombre
+            <input id="survey-person" value={person} onChange={(event) => setPerson(event.target.value)} required maxLength={120} autoComplete="name" />
+          </label>
+          <label>
+            Tu rol o área
+            <input id="survey-role" value={role} onChange={(event) => setRole(event.target.value)} maxLength={120} placeholder="Diseño, paid media, administración…" />
+          </label>
+        </div>
+      </div>
+      <TaskRows rows={rows} onChange={setRows} />
       <div className="card stack">
         <label>
           ¿Qué tareas creés que sabés hacer solo vos en la empresa?
@@ -560,24 +567,25 @@ export function NewCaseForm({ diagnosticId }: { diagnosticId: string }) {
 // --- Entrevista escrita ---
 
 /** Cuestionario guiado desde el enlace personal: guarda solo mientras se escribe y se envía al final. */
-export function WrittenForm({ token, person, company, initial }: { token: string; person: string; company: string; initial: Record<string, string> }) {
+export function WrittenForm({ token, person, company, initial, initialTasks }: { token: string; person: string; company: string; initial: Record<string, string>; initialTasks: Row[] }) {
+  const [tasks, setTasks] = useState<Row[]>(() => (initialTasks.length ? initialTasks : [emptyRow(), emptyRow(), emptyRow()]));
   const [answers, setAnswers] = useState<Record<string, string>>(() => Object.fromEntries(WRITTEN_QUESTIONS.map((question) => [question.key, initial[question.key] ?? ""])));
   const [status, setStatus] = useState<"saved" | "dirty" | "saving" | "error">("saved");
   const [error, setError] = useState("");
   const [sent, setSent] = useState(false);
   const [pending, start] = useTransition();
-  const latest = useRef(answers);
-  latest.current = answers;
+  const latest = useRef({ answers, tasks });
+  latest.current = { answers, tasks };
 
   useEffect(() => {
     if (status !== "dirty") return;
     const timer = setTimeout(async () => {
       setStatus("saving");
-      const result = await saveWrittenAction(token, latest.current, false).catch(() => ({ ok: false as const, message: "Sin conexión" }));
+      const result = await saveWrittenAction(token, latest.current.answers, latest.current.tasks, false).catch(() => ({ ok: false as const, message: "Sin conexión" }));
       setStatus(result.ok ? "saved" : "error");
     }, 1500);
     return () => clearTimeout(timer);
-  }, [answers, status, token]);
+  }, [answers, tasks, status, token]);
 
   if (sent) {
     return (
@@ -594,10 +602,12 @@ export function WrittenForm({ token, person, company, initial }: { token: string
       onSubmit={(event) => {
         event.preventDefault();
         setError("");
+        const checked = rowsToTasks(tasks);
+        if (!checked.ok) return setError(checked.message);
         const missing = writtenMissing(answers);
         if (missing) return setError(missing);
         start(async () => {
-          const result = await saveWrittenAction(token, answers, true).catch(() => ({ ok: false as const, message: "No hay conexión. Probá de nuevo." }));
+          const result = await saveWrittenAction(token, answers, tasks, true).catch(() => ({ ok: false as const, message: "No hay conexión. Probá de nuevo." }));
           if (!result.ok) return setError(result.message);
           setSent(true);
         });
@@ -606,6 +616,15 @@ export function WrittenForm({ token, person, company, initial }: { token: string
       <p className="faint" aria-live="polite" style={{ margin: 0 }}>
         {status === "saving" ? "Guardando…" : status === "error" ? "No se pudo guardar; seguí escribiendo y se reintenta." : status === "dirty" ? "Cambios sin guardar" : "Se guarda solo mientras escribís. Podés cerrar y seguir después con el mismo enlace."}
       </p>
+      <h2 style={{ marginTop: 10 }}>Tus tareas de cada semana</h2>
+      <p className="muted" style={{ margin: 0 }}>Anotá las tareas que se repiten, con las horas aproximadas. No hace falta que sea exacto.</p>
+      <TaskRows
+        rows={tasks}
+        onChange={(next) => {
+          setTasks(next);
+          setStatus("dirty");
+        }}
+      />
       {WRITTEN_QUESTIONS.map((question, index) => {
         const heading = question.block !== block ? question.block : null;
         block = question.block;

@@ -114,11 +114,22 @@ describe("diagnóstico de IA", () => {
     // Guarda solo, sin enviar; no se puede enviar incompleta.
     must(await diag.saveWrittenAnswers(db, { token, answers: { repetidas: "Reportes de campañas" } }));
     expect((await writtenByToken(db, token))!.answers).toMatchObject({ repetidas: "Reportes de campañas" });
-    expect(await diag.saveWrittenAnswers(db, { token, answers: { repetidas: "Reportes" }, submit: true })).toEqual({ ok: false, message: "Falta responder la pregunta 3" });
+    expect(await diag.saveWrittenAnswers(db, { token, answers: { repetidas: "Reportes" }, submit: true })).toEqual({ ok: false, message: "Cargá al menos una tarea" });
     expect(await diag.finishWrittenInterview(db, actor, { writtenId, interviewDate: "2027-01-08" })).toMatchObject({ ok: false });
 
     const answers = { repetidas: "Reportes de campañas", ultima_vez: "El jueves bajé los números de Meta y los pegué en la planilla", tiempos: "A veces mucho", rehacer: "Un posteo con precio viejo", solo_vos: "Las plantillas de Canva" };
-    must(await diag.saveWrittenAnswers(db, { token, answers, submit: true }));
+    expect(await diag.saveWrittenAnswers(db, { token, answers, submit: true })).toEqual({ ok: false, message: "Cargá al menos una tarea" });
+    const tasks = [
+      { task: "Reporte mensual", hoursPerWeek: "3,5", annoyance: "5", tool: "Looker", friction: "si" },
+      { task: "", hoursPerWeek: "", annoyance: "3", tool: "", friction: "" },
+    ];
+    expect(await diag.saveWrittenAnswers(db, { token, answers, tasks: [{ ...tasks[0], friction: "" }], submit: true })).toMatchObject({ ok: false });
+    must(await diag.saveWrittenAnswers(db, { token, answers, tasks, submit: true }));
+    // Las tareas de la entrevista suman al ranking como las de la encuesta.
+    const afterSubmit = (await diagnosticDetail(db, diagnosticId))!;
+    expect(afterSubmit.surveyRanking[0]).toMatchObject({ task: "Reporte mensual", hoursPerWeek: 3.5, people: 1, frictions: 1 });
+    expect(afterSubmit.responses[0]).toMatchObject({ person: "Ana", source: "entrevista" });
+    expect(afterSubmit.onlyMe).toEqual([{ person: "Ana", role: "Diseño", text: "Las plantillas de Canva" }]);
     expect(await diag.saveWrittenAnswers(db, { token, answers })).toEqual({ ok: false, message: "Ya enviaste tus respuestas. ¡Gracias!" });
 
     // La IA prepara las repreguntas.
@@ -138,9 +149,14 @@ describe("diagnóstico de IA", () => {
     const [interview] = await db.select().from(t.interviews).where(eq(t.interviews.id, interviewId));
     expect(interview!.transcript).toContain("Las plantillas de Canva");
     expect(interview!.transcript).toContain("unas 3 horas por cliente");
+    expect(interview!.transcript).toContain("Reporte mensual · 3.5 h · 5/5 · Looker · se traba");
     const analyzer: InterviewAnalyzer = async () => ({ model: "fake", inputTokens: 1000, outputTokens: 100, output: { findings: [] } });
     expect(await processPendingInterviews(analyzer, db)).toBe(1);
     detail = (await diagnosticDetail(db, diagnosticId))!;
     expect(detail.aiCostUsd).toBeGreaterThan(0);
+
+    // Borrar la entrevista escrita se lleva sus tareas.
+    must(await diag.deleteWrittenInterview(db, actor, { writtenId }));
+    expect((await diagnosticDetail(db, diagnosticId))!.responses).toHaveLength(0);
   });
 });

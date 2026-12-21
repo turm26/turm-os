@@ -26,7 +26,7 @@ export default async function WrittenPage({ params }: { params: Promise<{ token:
         </div>
       </header>
       <div className="survey-body">
-        {row.submittedAt ? <div className="card">Ya enviaste tus respuestas. ¡Gracias!</div> : <WrittenForm token={token} person={row.person} company={row.company} initial={row.answers} />}
+        {row.submittedAt ? <div className="card">Ya enviaste tus respuestas. ¡Gracias!</div> : <WrittenForm token={token} person={row.person} company={row.company} initial={row.answers} initialTasks={row.tasks} />}
       </div>
     </main>
   );

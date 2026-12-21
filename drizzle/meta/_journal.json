@@ -57,6 +57,13 @@
       "when": 1797869509203,
       "tag": "0007_entrevista_escrita",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1797870838552,
+      "tag": "0008_entrevista_tareas",
+      "breakpoints": true
     }
   ]
 }

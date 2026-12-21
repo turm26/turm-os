@@ -186,6 +186,29 @@ export const surveySchema = z.object({
   onlyMe: z.string().trim().max(1000, "La respuesta es demasiado larga").default(""),
 });
 export type SurveyInput = z.infer<typeof surveySchema>;
+export type SurveyTask = SurveyInput["tasks"][number];
+
+/** Fila de tarea tal como se edita en pantalla (encuesta o entrevista escrita), antes de validarla. */
+export const taskRowSchema = z.object({
+  task: z.string().max(300).default(""),
+  hoursPerWeek: z.string().max(20).default(""),
+  annoyance: z.string().max(1).default("3"),
+  tool: z.string().max(200).default(""),
+  friction: z.enum(["", "si", "no"]).default(""),
+});
+export type TaskRow = z.infer<typeof taskRowSchema>;
+export const taskRowsSchema = z.array(taskRowSchema).max(MAX_SURVEY_TASKS, `Hasta ${MAX_SURVEY_TASKS} tareas`).default([]);
+export const emptyTaskRow = (): TaskRow => ({ task: "", hoursPerWeek: "", annoyance: "3", tool: "", friction: "" });
+
+/** Pasa las filas cargadas a tareas válidas, con el mismo criterio que la encuesta. */
+export function rowsToTasks(rows: TaskRow[]): { ok: true; tasks: SurveyTask[] } | { ok: false; message: string } {
+  const filled = rows.filter((row) => row.task.trim());
+  const missing = filled.find((row) => !row.friction);
+  if (missing) return { ok: false, message: `En la tarea «${missing.task.trim()}», respondé si seguido se traba o hay que rehacerla.` };
+  const parsed = surveySchema.shape.tasks.safeParse(filled.map((row) => ({ task: row.task, hoursPerWeek: row.hoursPerWeek, annoyance: Number(row.annoyance), tool: row.tool, friction: row.friction === "si" })));
+  if (!parsed.success) return { ok: false, message: parsed.error.issues[0]?.message ?? "Revisá las tareas" };
+  return { ok: true, tasks: parsed.data };
+}
 
 /** Une tareas escritas parecido («Reporte mensual» y «reporte  mensual.»). */
 export const taskKey = (task: string) =>
@@ -367,7 +390,7 @@ export const interviewRetryDelayMs = (attempts: number) => Math.min(attempts, MA
 /** Cuestionario guiado. Siempre sobre hechos concretos y «la última vez»; nunca menciona la IA. */
 export const WRITTEN_QUESTIONS = [
   { key: "semana", block: "Tu semana", question: "Contá cómo fue tu lunes pasado, de punta a punta: qué hiciste, en qué orden y con qué herramientas.", example: "Ej.: Arranqué revisando mails de clientes, después armé dos piezas para Instagram en Canva, a la tarde tuve una reunión…" },
-  { key: "repetidas", block: "Tu semana", question: "¿Qué tareas se repiten todas las semanas? ¿Cuál te lleva más tiempo?", example: "Ej.: Reportes de campañas los lunes, responder consultas por WhatsApp todos los días. La que más tiempo lleva es el reporte." },
+  { key: "repetidas", block: "Tu semana", question: "De las tareas que anotaste arriba, ¿cuál te lleva más tiempo y por qué? ¿Hay alguna que se repita y no anotaste?", example: "Ej.: El reporte, porque bajo números de tres lados. También respondo consultas por WhatsApp todo el día, eso no lo anoté." },
   { key: "ultima_vez", block: "Un proceso, la última vez", question: "Elegí la tarea que más tiempo te lleva y contá la última vez que la hiciste, paso a paso: quién te la pidió, qué hiciste primero, qué hiciste después y qué herramientas abriste.", example: "Ej.: El jueves Agustín me pidió el reporte de un cliente. Primero entré a Meta Ads, bajé los números, los pegué en una planilla, después…" },
   { key: "tiempos", block: "Un proceso, la última vez", question: "Esa última vez, ¿cuánto tardó en total? ¿Cuánto de ese tiempo fue esperar a que alguien te pase algo o te responda?", example: "Ej.: Unas 3 horas, pero se terminó al día siguiente porque esperé los accesos del cliente." },
   { key: "datos", block: "Un proceso, la última vez", question: "¿De dónde sacaste la información que necesitabas? (mail, WhatsApp, una planilla, una herramienta, alguien que te la dijo)", example: "Ej.: Los números de Meta y Google Ads, el objetivo del mes de un audio de WhatsApp del cliente." },
@@ -437,10 +460,11 @@ export function toFollowups(output: FollowupOutput): Followup[] {
 }
 
 /** Texto que se manda a buscar hallazgos: lo escrito más la charla de seguimiento, si la hubo. */
-export function combinedInterviewText(answers: Partial<Record<string, string>>, followups: Followup[] | null, call: string): string {
+export function combinedInterviewText(answers: Partial<Record<string, string>>, followups: Followup[] | null, call: string, tasks: SurveyTask[] = []): string {
   return [
     "PARTE 1. RESPUESTAS ESCRITAS (la persona las respondió con tiempo)",
     "",
+    ...(tasks.length ? ["Tareas de cada semana (horas por semana · molestia 1 a 5 · dónde · si se traba):", ...tasks.map((task) => `- ${task.task} · ${task.hoursPerWeek} h · ${task.annoyance}/5 · ${task.tool || "sin dato"} · ${task.friction ? "se traba" : "no se traba"}`), ""] : []),
     writtenAsText(answers),
     ...(call.trim()
       ? ["", "PARTE 2. CHARLA DE SEGUIMIENTO", followups?.length ? `Preguntas preparadas:\n${followups.map((item, index) => `${index + 1}. ${item.question}`).join("\n")}` : "", "", call.trim()]

@@ -282,6 +282,8 @@ export const surveyResponses = pgTable(
     role: text("role").notNull().default(""),
     /** Tareas que la persona cree que sabe hacer solo ella en la empresa. */
     onlyMe: text("only_me").notNull().default(""),
+    /** «encuesta» o «entrevista» (tareas cargadas en la entrevista escrita). */
+    source: text("source").notNull().default("encuesta"),
     createdAt: createdAt(),
   },
   (table) => [index("survey_responses_diag_idx").on(table.diagnosticId)],
@@ -415,6 +417,9 @@ export const writtenInterviews = pgTable(
     /** Parte secreta del enlace personal. */
     token: text("token").notNull().unique(),
     answers: jsonb("answers").$type<Record<string, string>>().notNull().default({}),
+    /** Tareas de cada semana con horas, tal como se cargan (borrador). Al enviar pasan a survey_tasks. */
+    tasks: jsonb("tasks").$type<{ task: string; hoursPerWeek: string; annoyance: string; tool: string; friction: "" | "si" | "no" }[]>().notNull().default([]),
+    responseId: uuid("response_id").references(() => surveyResponses.id, { onDelete: "set null" }),
     submittedAt: timestamp("submitted_at", { withTimezone: true }),
     /** Preguntas de seguimiento: pending mientras la IA las prepara, done cuando están. */
     followupState: captureState("followup_state"),

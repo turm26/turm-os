@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { boolean, date, index, integer, pgEnum, pgTable, primaryKey, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
+import { boolean, date, doublePrecision, index, integer, jsonb, pgEnum, pgTable, primaryKey, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
 
 /**
  * Turm OS: oficina central privada de Turm.
@@ -238,4 +238,156 @@ export const notes = pgTable(
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [index("notes_client_idx").on(table.clientId, table.meetingDate)],
+);
+
+// --- Diagnóstico de IA (método reutilizable: Turm primero, después otras empresas) ---
+
+/** Los cinco tipos de valor con los que se mira cada problema. */
+export const diagnosticLens = pgEnum("diagnostic_lens", ["tiempo", "calidad", "velocidad", "crecimiento", "riesgo"]);
+/** Escalera de mejora: se elige el primer escalón que resuelve el problema. */
+export const diagnosticSolution = pgEnum("diagnostic_solution", ["eliminar", "simplificar", "estandarizar", "automatizar", "ia", "agente"]);
+export const findingState = pgEnum("finding_state", ["proposed", "accepted", "discarded"]);
+export const caseState = pgEnum("case_state", ["candidate", "pilot", "quick_win", "discarded"]);
+
+/** Un diagnóstico por empresa. La encuesta se responde con un enlace secreto, sin cuenta. */
+export const diagnostics = pgTable("diagnostics", {
+  id: id(),
+  name: text("name").notNull().unique(),
+  /** Si la empresa diagnosticada es un cliente de Turm OS (o Turm misma, como cliente interno). */
+  clientId: uuid("client_id").references(() => clients.id, { onDelete: "set null" }),
+  /** Parte secreta del enlace de la encuesta. */
+  surveyToken: text("survey_token").notNull().unique(),
+  surveyOpen: boolean("survey_open").notNull().default(false),
+  /** Costo hora cargado promedio, en la moneda que se elija. Valor por defecto de cada caso. */
+  costHour: doublePrecision("cost_hour").notNull().default(0),
+  weeksPerYear: integer("weeks_per_year").notNull().default(46),
+  /** Índice de madurez al inicio y al final: seis dimensiones de 0 a 4. */
+  maturityStart: jsonb("maturity_start").$type<Record<string, number>>(),
+  maturityEnd: jsonb("maturity_end").$type<Record<string, number>>(),
+  notes: text("notes").notNull().default(""),
+  closedAt: timestamp("closed_at", { withTimezone: true }),
+  createdById: uuid("created_by_id").references(() => users.id, { onDelete: "set null" }),
+  createdAt: createdAt(),
+});
+
+/** Una respuesta de la encuesta de 3 preguntas: quién responde y sus tareas. */
+export const surveyResponses = pgTable(
+  "survey_responses",
+  {
+    id: id(),
+    diagnosticId: uuid("diagnostic_id")
+      .notNull()
+      .references(() => diagnostics.id, { onDelete: "cascade" }),
+    person: text("person").notNull(),
+    role: text("role").notNull().default(""),
+    createdAt: createdAt(),
+  },
+  (table) => [index("survey_responses_diag_idx").on(table.diagnosticId)],
+);
+
+export const surveyTasks = pgTable(
+  "survey_tasks",
+  {
+    id: id(),
+    responseId: uuid("response_id")
+      .notNull()
+      .references(() => surveyResponses.id, { onDelete: "cascade" }),
+    diagnosticId: uuid("diagnostic_id")
+      .notNull()
+      .references(() => diagnostics.id, { onDelete: "cascade" }),
+    task: text("task").notNull(),
+    hoursPerWeek: doublePrecision("hours_per_week").notNull(),
+    /** Cuánto le molesta, de 1 a 5. */
+    annoyance: integer("annoyance").notNull(),
+  },
+  (table) => [index("survey_tasks_diag_idx").on(table.diagnosticId)],
+);
+
+/** Entrevista de 30 minutos: se pega la transcripción y la IA propone tarjetas de hallazgo. */
+export const interviews = pgTable(
+  "interviews",
+  {
+    id: id(),
+    diagnosticId: uuid("diagnostic_id")
+      .notNull()
+      .references(() => diagnostics.id, { onDelete: "cascade" }),
+    person: text("person").notNull(),
+    role: text("role").notNull().default(""),
+    interviewDate: date("interview_date").notNull(),
+    transcript: text("transcript").notNull(),
+    state: captureState("state").notNull().default("pending"),
+    attempts: integer("attempts").notNull().default(0),
+    nextAttemptAt: timestamp("next_attempt_at", { withTimezone: true }).notNull().defaultNow(),
+    error: text("error"),
+    model: text("model"),
+    inputTokens: integer("input_tokens").notNull().default(0),
+    outputTokens: integer("output_tokens").notNull().default(0),
+    processedAt: timestamp("processed_at", { withTimezone: true }),
+    createdById: uuid("created_by_id").references(() => users.id, { onDelete: "set null" }),
+    createdAt: createdAt(),
+  },
+  (table) => [index("interviews_diag_idx").on(table.diagnosticId), index("interviews_queue_idx").on(table.state, table.nextAttemptAt)],
+);
+
+/** Caso de mejora: un problema con su solución, su impacto en los cinco valores y su puntaje. */
+export const diagnosticCases = pgTable(
+  "diagnostic_cases",
+  {
+    id: id(),
+    diagnosticId: uuid("diagnostic_id")
+      .notNull()
+      .references(() => diagnostics.id, { onDelete: "cascade" }),
+    title: text("title").notNull(),
+    process: text("process").notNull().default(""),
+    solution: diagnosticSolution("solution").notNull().default("simplificar"),
+    state: caseState("state").notNull().default("candidate"),
+    hoursPerWeek: doublePrecision("hours_per_week").notNull().default(0),
+    people: integer("people").notNull().default(1),
+    /** null: usa el costo hora del diagnóstico. */
+    costHour: doublePrecision("cost_hour"),
+    freedPct: integer("freed_pct").notNull().default(50),
+    adoptionPct: integer("adoption_pct").notNull().default(70),
+    toolsMonthly: doublePrecision("tools_monthly").notNull().default(0),
+    maintenanceHours: doublePrecision("maintenance_hours").notNull().default(0),
+    implementationCost: doublePrecision("implementation_cost").notNull().default(0),
+    /** Los otros cuatro valores, de 0 a 5 (tiempo sale de las horas). */
+    quality: integer("quality").notNull().default(0),
+    speed: integer("speed").notNull().default(0),
+    growth: integer("growth").notNull().default(0),
+    keyPerson: integer("key_person").notNull().default(0),
+    /** Para priorizar, de 1 a 5. */
+    annoyance: integer("annoyance").notNull().default(3),
+    feasibility: integer("feasibility").notNull().default(3),
+    reuse: integer("reuse").notNull().default(3),
+    risk: integer("risk").notNull().default(2),
+    notes: text("notes").notNull().default(""),
+    createdAt: createdAt(),
+  },
+  (table) => [index("diagnostic_cases_diag_idx").on(table.diagnosticId)],
+);
+
+/** Tarjeta de hallazgo: un problema concreto que salió de una entrevista. */
+export const findings = pgTable(
+  "findings",
+  {
+    id: id(),
+    diagnosticId: uuid("diagnostic_id")
+      .notNull()
+      .references(() => diagnostics.id, { onDelete: "cascade" }),
+    interviewId: uuid("interview_id").references(() => interviews.id, { onDelete: "cascade" }),
+    caseId: uuid("case_id").references(() => diagnosticCases.id, { onDelete: "set null" }),
+    process: text("process").notNull(),
+    step: text("step").notNull().default(""),
+    problem: text("problem").notNull(),
+    lens: diagnosticLens("lens").notNull(),
+    evidence: text("evidence").notNull().default(""),
+    quote: text("quote").notNull().default(""),
+    /** Solo esa persona sabe hacerlo. */
+    keyPerson: boolean("key_person").notNull().default(false),
+    dataSource: text("data_source").notNull().default(""),
+    solution: diagnosticSolution("solution").notNull(),
+    state: findingState("state").notNull().default("proposed"),
+    createdAt: createdAt(),
+  },
+  (table) => [index("findings_diag_idx").on(table.diagnosticId, table.state)],
 );

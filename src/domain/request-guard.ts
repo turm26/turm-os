@@ -39,7 +39,7 @@ export function safeNextPath(next: string | null | undefined): string {
 
 /** Rutas accesibles sin sesión. */
 export function isPublicPath(pathname: string): boolean {
-  return pathname === "/login" || pathname === "/api/health" || pathname === "/icon.svg" || pathname === "/robots.txt";
+  return pathname === "/login" || /^\/encuesta\/[A-Za-z0-9_-]{10,100}$/.test(pathname) || pathname === "/api/health" || pathname === "/icon.svg" || pathname === "/robots.txt";
 }
 
 /** Origen que ve el navegador: detrás de un proxy, la URL interna de la petición no sirve para redirigir. */

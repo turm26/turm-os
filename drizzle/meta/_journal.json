@@ -36,6 +36,13 @@
       "when": 1797786829044,
       "tag": "0004_cliente_interno",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1797868248731,
+      "tag": "0005_diagnostico",
+      "breakpoints": true
     }
   ]
 }

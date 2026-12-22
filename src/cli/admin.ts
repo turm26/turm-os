@@ -2,12 +2,14 @@
  * Administración desde la terminal del servidor.
  *   crear-propietario <correo> <nombre>   Crea la primera cuenta (o una nueva) de propietario.
  *   restablecer <correo>                  Genera una contraseña temporal.
+ *   verificar-copia                       Revisa una base restaurada (la usa scripts/offsite-restore.sh probar). No escribe nada.
  * La contraseña temporal se muestra una sola vez y se pide cambiarla al entrar.
  */
 import { eq } from "drizzle-orm";
 import { closeDb, getDb } from "@/db/client";
 import * as t from "@/db/schema";
 import { generateTemporaryPassword, hashPassword, normalizeEmail } from "@/server/auth";
+import { checkRestored } from "@/server/backup-check";
 
 async function main() {
   const [command, email, ...rest] = process.argv.slice(2);
@@ -33,7 +35,15 @@ async function main() {
     console.log(`Contraseña temporal: ${password}`);
     return;
   }
-  console.log("Uso:\n  admin crear-propietario <correo> <nombre>\n  admin restablecer <correo>");
+  if (command === "verificar-copia") {
+    const result = await checkRestored(db);
+    for (const [name, total] of Object.entries(result.counts)) console.log(`  ${name}: ${total}`);
+    console.log(`  Último movimiento registrado: ${result.lastActivity?.toISOString() ?? "ninguno"}`);
+    for (const { email, opens } of result.mailboxes) console.log(`  Permiso de Gmail de ${email}: ${opens ? "se puede abrir" : "NO se puede abrir con la MAIL_TOKEN_KEY de la copia"}`);
+    if (!result.ok) throw new Error("La copia se restauró, pero no alcanza para recuperar Turm OS.");
+    return;
+  }
+  console.log("Uso:\n  admin crear-propietario <correo> <nombre>\n  admin restablecer <correo>\n  admin verificar-copia");
   process.exitCode = 1;
 }
 

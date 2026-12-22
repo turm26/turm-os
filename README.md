@@ -32,13 +32,14 @@ Para aprobar una tarea hacen falta cliente, marca y responsable. Para aprobar un
 En la sección **Correo** el propietario conecta sus casillas, todas las que use, de a una. Cada 5 minutos el `worker` busca en cada una:
 
 - mails de o para los dominios cargados en las fichas de clientes activos;
+- mails de o para las direcciones exactas escritas en el campo **Contacto** de la ficha (para clientes que usan Gmail o Hotmail; pueden ser varias);
 - los avisos con notas de Gemini de Google Meet (remitente `gemini-notes@google.com`; se cambia con `MEET_NOTES_SENDERS`). Se lee lo que trae el mail, no el documento de Drive.
 
 Reglas:
 
 - El único permiso es `gmail.readonly`: no puede enviar, borrar ni marcar mails.
 - Nada anterior a la conexión. Los adjuntos no se leen.
-- No se usan dominios públicos (gmail.com, hotmail.com…), los de Turm ni los de clientes internos o inactivos. La página avisa qué clientes quedan sin reconocer. Los mails internos de Turm sobre un cliente no entran.
+- No se usan dominios públicos enteros (gmail.com, hotmail.com…), los de Turm ni los de clientes internos o inactivos. La página avisa qué clientes quedan sin reconocer. Los mails internos de Turm sobre un cliente no entran.
 - Un mail que está en dos casillas entra una vez (por su `Message-ID`); unas notas, también (por su documento).
 - En las respuestas se separa el texto citado y la IA recibe lo ya propuesto en la conversación, para no repetirlo.
 - Si la IA no propone nada, el contenido del mail no se conserva.

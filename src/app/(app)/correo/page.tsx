@@ -84,14 +84,14 @@ export default async function MailPage({ searchParams }: { searchParams: Promise
         <h2>Qué se lee</h2>
         <div className="card stack">
           <ul className="guide">
-            <li>Solo mails de o para los dominios cargados en las fichas de clientes activos ({watchlist.domains.size}), y los avisos con notas de Gemini.</li>
+            <li>Solo mails de o para los dominios ({watchlist.domains.size}) y los mails de contacto ({watchlist.addresses.size}) cargados en las fichas de clientes activos, y los avisos con notas de Gemini.</li>
             <li>Solo lo que llegue después de conectar la casilla.</li>
             <li>El permiso es de solo lectura: Turm OS no puede enviar, borrar ni marcar mails.</li>
             <li>Si un mail está en varias casillas, entra una sola vez.</li>
           </ul>
           {watchlist.unreachable.length > 0 && (
             <p className="notice" style={{ margin: 0 }}>
-              <b>Sin dominio que sirva para reconocer sus mails:</b> {watchlist.unreachable.join(", ")}. Se carga en la ficha de cada <Link href="/clientes">cliente</Link>.
+              <b>Sin dominio ni mail de contacto para reconocerlos:</b> {watchlist.unreachable.join(", ")}. Se carga en la ficha de cada <Link href="/clientes">cliente</Link>.
             </p>
           )}
           {watchlist.ignored.length > 0 && (

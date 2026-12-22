@@ -24,12 +24,13 @@ const meetSenders = () => {
 
 /** Qué dominios se vigilan ahora, según las fichas de clientes. */
 export async function currentWatchlist(db: Db): Promise<Watchlist> {
-  const [clients, accounts, users] = await Promise.all([
-    db.select({ id: t.clients.id, name: t.clients.name, domains: t.clients.domains, active: t.clients.active, internal: t.clients.internal }).from(t.clients).orderBy(asc(t.clients.name)),
+  const [clients, accounts, users, team] = await Promise.all([
+    db.select({ id: t.clients.id, name: t.clients.name, domains: t.clients.domains, contact: t.clients.contact, active: t.clients.active, internal: t.clients.internal }).from(t.clients).orderBy(asc(t.clients.name)),
     db.select({ email: t.mailAccounts.email }).from(t.mailAccounts),
     db.select({ email: t.users.email }).from(t.users),
+    db.select({ email: t.team.email }).from(t.team),
   ]);
-  return buildWatchlist(clients, [...accounts, ...users].map((row) => row.email));
+  return buildWatchlist(clients, [...accounts, ...users, ...team].flatMap((row) => row.email ?? []));
 }
 
 // --- Conexión (por ahora, solo el propietario) ---

@@ -65,6 +65,16 @@ describe("dos casillas de la misma persona", () => {
     expect(google.read).toHaveLength(reads);
   });
 
+  it("entra el mail de un contacto con Gmail y ningún otro de gmail.com", async () => {
+    const { db, ownerActor } = world;
+    const nick = must(await ops.createClient(db, ownerActor, { name: "Nick", contact: "nicktours@gmail.com" })).clientId;
+    const google = fakeGoogle({ [LUCAS]: [{ id: "a1", from: "Nick <NickTours@gmail.com>".toLowerCase(), text: "Cambiemos el banner", messageId: "<1@g>" }, { id: "a2", from: "amigo@gmail.com", to: LUCAS, text: "¿Asado?" }] });
+    must(await connect(LUCAS));
+    expect(await syncDueMailboxes(db)).toBe(1);
+    expect((await db.select().from(t.captures))[0]).toMatchObject({ clientId: nick, source: "gmail" });
+    expect(google.read).toEqual([`${LUCAS}:a1`]);
+  });
+
   it("no entra nada anterior a la conexión", async () => {
     await addClient("Acme", "acme.com");
     fakeGoogle({ [LUCAS]: [{ id: "a1", from: "ana@acme.com", text: "Mail viejo", at: Date.now() - 86_400_000 }] });

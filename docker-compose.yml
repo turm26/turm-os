@@ -42,6 +42,10 @@ services:
     restart: unless-stopped
     environment:
       <<: [*app-env, *google-env]
+      OFFSITE_STATUS_DIR: /offsite-status
+    volumes:
+      # Solo la fecha del último envío externo: la app no ve las copias.
+      - ./data/offsite-status:/offsite-status:ro
     ports:
       - "${APP_BIND:-127.0.0.1}:${APP_PORT:-3100}:3100"
     depends_on:

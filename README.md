@@ -94,8 +94,60 @@ La app escucha en `127.0.0.1:3100`. Para publicarla con HTTPS hace falta un prox
 ### Copias de seguridad
 
 - El servicio `backup` hace un `pg_dump` diario en `data/backups/turmos-*.dump` y conserva 14 días.
+- Una copia de cada día sale además a Google Drive, cifrada. Ver abajo.
 - Para restaurar: `./scripts/restore.sh data/backups/turmos-AAAAMMDD-HHMMSS.dump`. Antes de pisar nada guarda otra copia.
 - Si la contraseña de alguien se pierde: `docker compose exec app node dist/admin.mjs restablecer <correo>`.
+
+### Copia externa cifrada
+
+Las copias de `data/backups` están en el mismo servidor que la app: si se pierde, se pierden con él. `scripts/offsite-backup.sh` manda cada día la última a Google Drive, en la carpeta `turm-os-copias`, y conserva 30 días. Antes de enviarla la lee entera; si está dañada o no hay una de las últimas 26 horas, no envía ni borra nada. Si pasan más de 2 días sin un envío, el propietario ve un aviso en **Inicio**.
+
+Cada paquete (`turmos-*.tar.age`) lleva la base, los adjuntos si los hubiera, la versión del código y el `.env` completo, con `MAIL_TOKEN_KEY` y las demás claves. Va cifrado con [age](https://age-encryption.org): el servidor tiene solo la clave pública, así que puede cerrar paquetes pero no abrirlos.
+
+**La clave privada (`AGE-SECRET-KEY-…`) la tiene solo el propietario, en su gestor de contraseñas. Si se pierde, las copias no se pueden abrir.** Conviene tenerla en un segundo lugar fuera del servidor, por ejemplo impresa.
+
+#### Configurarla (una sola vez)
+
+1. En el servidor: `apt install rclone age`.
+2. En el proyecto de Google Cloud de Turm (el mismo del correo): activar **Google Drive API** y crear un cliente OAuth de tipo **App de escritorio**. Hace falta uno propio porque rclone está retirando el compartido ([aviso](https://rclone.org/drive/#making-your-own-client-id)).
+3. Desde la computadora del propietario, autorizar la cuenta de Google. Pide el ID y el secreto sin dejarlos en el historial, y el permiso `drive.file` limita a rclone a sus propios archivos:
+
+   ```sh
+   ssh -t -L 53682:127.0.0.1:53682 root@IP-DEL-SERVIDOR 'printf "ID de cliente: "; read -r id; stty -echo; printf "Secreto: "; read -r secret; stty echo; echo; rclone config create turm-os-drive drive scope=drive.file client_id="$id" client_secret="$secret"'
+   ```
+
+4. Crear la clave, también desde una Terminal del propietario (la muestra una sola vez y pide pegarla de vuelta para comprobar que quedó guardada):
+
+   ```sh
+   ssh -t root@IP-DEL-SERVIDOR 'cd /opt/turm-os && ./scripts/offsite-key.sh'
+   ```
+
+5. Hacer el primer envío con `./scripts/offsite-backup.sh` y ensayar la restauración (abajo).
+6. Programarla en `/etc/cron.d/turm-os-offsite`, después de la copia local de las 3:00 UTC (si el servidor usa otra zona horaria, ajustar la hora):
+
+   ```text
+   30 4 * * * root cd /opt/turm-os && ./scripts/offsite-backup.sh >> data/offsite-backup.log 2>&1
+   ```
+
+#### Ensayar la restauración
+
+```sh
+ssh -t root@IP-DEL-SERVIDOR 'cd /opt/turm-os && ./scripts/offsite-restore.sh probar'
+```
+
+Baja la última copia de Drive, pide la clave privada y la restaura en una base descartable, en memoria y sin conexión con la app ni con internet. Muestra cuántos accesos, clientes y capturas tiene, y comprueba que la clave guardada abra los permisos de Gmail. Al terminar borra todo. Repetirlo cada tres meses y después de cambiar la clave.
+
+#### Si se pierde el servidor
+
+Hace falta: la clave privada, acceso al Google Drive y acceso a este repositorio.
+
+1. En un servidor nuevo, con Docker, git y `age`: clonar el repositorio en `/opt/turm-os`.
+2. Bajar de Drive el último `turmos-*.tar.age` (desde el navegador alcanza) y copiarlo al servidor.
+3. `./scripts/offsite-restore.sh preparar turmos-AAAAMMDD-HHMMSS.tar.age` deja el `.env` y la copia en su lugar, y muestra los tres comandos que faltan.
+4. Apuntar `os.turm.digital` al servidor nuevo y rehacer el proxy con HTTPS: esa configuración está fuera de este repositorio y no va en el paquete.
+5. Volver a configurar la copia externa (pasos 1, 3 y 6; la clave se conserva).
+
+Si el servidor pudo haber sido vulnerado, y no solo perdido, además hay que cambiar todas las claves del `.env` y volver a conectar las casillas.
 
 ## Desarrollo
 

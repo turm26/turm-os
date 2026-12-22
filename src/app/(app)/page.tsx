@@ -1,13 +1,14 @@
 import Link from "next/link";
 import { getDb } from "@/db/client";
-import { formatDate } from "@/domain/text";
+import { formatDate, formatDateTime } from "@/domain/text";
+import { offsiteStatus } from "@/server/backup-check";
 import { mailboxList } from "@/server/mail";
 import { dashboard } from "@/server/queries";
 import { requireUser } from "@/server/session";
 
 export default async function Home() {
   const user = await requireUser();
-  const [stats, mailboxes] = await Promise.all([dashboard(getDb(), user), user.role === "owner" ? mailboxList(getDb()) : []]);
+  const [stats, mailboxes, offsite] = await Promise.all([dashboard(getDb(), user), user.role === "owner" ? mailboxList(getDb()) : [], user.role === "owner" ? offsiteStatus() : null]);
   const broken = mailboxes.filter((mailbox) => mailbox.needsReconnect);
   return (
     <>
@@ -25,6 +26,8 @@ export default async function Home() {
           Dejó de entrar correo de {broken.map((mailbox) => mailbox.email).join(" y ")}. <Link href="/correo">Volvé a conectarla</Link> y sigue desde donde quedó.
         </p>
       )}
+      {offsite?.state === "never" && <p className="notice">Todavía no salió ninguna copia de seguridad a Google Drive: las que hay están solo en este servidor.</p>}
+      {offsite?.state === "stale" && <p className="notice">La copia de seguridad en Google Drive está atrasada: la última salió el {formatDateTime(offsite.lastAt!)}. Hay que revisar el servidor.</p>}
       <div className="stats">
         <Link className={`stat${stats.proposed ? " hot" : ""}`} href="/captura">
           <b>{stats.proposed}</b>Propuestas para revisar

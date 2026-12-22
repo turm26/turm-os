@@ -15,7 +15,7 @@ if [ ! -f .env ]; then
   echo "Creado .env con una contraseña aleatoria para la base. Revisá APP_URL y ANTHROPIC_API_KEY."
 fi
 
-mkdir -p data/postgres data/backups
+mkdir -p data/postgres data/backups data/offsite-status
 
 docker compose up -d --build
 

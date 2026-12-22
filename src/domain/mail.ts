@@ -14,6 +14,8 @@ export interface MailClient {
   id: string;
   name: string;
   domains: string;
+  /** Texto libre de la ficha: las direcciones que aparezcan ahí se reconocen una por una. */
+  contact: string;
   active: boolean;
   internal: boolean;
 }
@@ -21,18 +23,24 @@ export interface MailClient {
 export interface Watchlist {
   /** Dominio → clientes que lo tienen cargado (casi siempre uno). */
   domains: Map<string, string[]>;
+  /** Dirección exacta de un contacto → clientes. Así entran los que escriben desde Gmail o Hotmail. */
+  addresses: Map<string, string[]>;
   /** Dominios cargados que no se usan, con el motivo. */
   ignored: { clientName: string; domain: string; reason: string }[];
   /** Clientes activos cuyos mails no se van a reconocer. */
   unreachable: string[];
 }
 
-/** Dominios que se vigilan. Los propios quedan afuera: si no, entraría todo el correo de Turm. */
+/** Direcciones escritas en un texto libre, sin repetir. */
+export const addressesInText = (text: string) => [...new Set(text.toLowerCase().match(/[a-z0-9][a-z0-9._%+-]*@[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}/g) ?? [])];
+
+/** Dominios y direcciones que se vigilan. Los propios quedan afuera: si no, entraría todo el correo de Turm. */
 export function buildWatchlist(clients: MailClient[], ownAddresses: string[]): Watchlist {
-  const own = new Set(ownAddresses.map(domainOf).filter((domain) => domain !== null));
+  const ownExact = new Set(ownAddresses.map((address) => address.toLowerCase()));
+  const own = new Set(ownAddresses.map(domainOf).filter((domain) => domain !== null && !PUBLIC_DOMAINS.has(domain)));
   for (const client of clients) if (client.internal) for (const domain of parseDomains(client.domains)) own.add(domain);
 
-  const watchlist: Watchlist = { domains: new Map(), ignored: [], unreachable: [] };
+  const watchlist: Watchlist = { domains: new Map(), addresses: new Map(), ignored: [], unreachable: [] };
   for (const client of clients) {
     if (!client.active || client.internal) continue;
     let usable = 0;
@@ -45,20 +53,29 @@ export function buildWatchlist(clients: MailClient[], ownAddresses: string[]): W
       usable++;
       watchlist.domains.set(domain, [...(watchlist.domains.get(domain) ?? []), client.id]);
     }
+    for (const address of addressesInText(client.contact)) {
+      if (ownExact.has(address) || own.has(domainOf(address)!)) continue;
+      usable++;
+      watchlist.addresses.set(address, [...(watchlist.addresses.get(address) ?? []), client.id]);
+    }
     if (usable === 0) watchlist.unreachable.push(client.name);
   }
   return watchlist;
 }
 
-const DOMAINS_PER_QUERY = 15;
+const SENDERS_PER_QUERY = 15;
 
 /** Búsquedas de Gmail: solo se pide lo que coincide, el resto del correo no se toca. */
 export function gmailQueries(watchlist: Watchlist, meetSenders: string[], since: Date): string[] {
   const tail = `after:${Math.floor(since.getTime() / 1000)} -in:drafts -in:chats`;
-  const domains = [...watchlist.domains.keys()].sort();
+  const senders = [
+    ...[...watchlist.domains.keys()].sort(),
+    // Una dirección cuyo dominio ya se busca no hace falta repetirla.
+    ...[...watchlist.addresses.keys()].filter((address) => !watchlist.domains.has(domainOf(address)!)).sort(),
+  ];
   const queries: string[] = [];
-  for (let start = 0; start < domains.length; start += DOMAINS_PER_QUERY) {
-    const terms = domains.slice(start, start + DOMAINS_PER_QUERY).flatMap((domain) => [`from:${domain}`, `to:${domain}`, `cc:${domain}`]);
+  for (let start = 0; start < senders.length; start += SENDERS_PER_QUERY) {
+    const terms = senders.slice(start, start + SENDERS_PER_QUERY).flatMap((sender) => [`from:${sender}`, `to:${sender}`, `cc:${sender}`]);
     queries.push(`{${terms.join(" ")}} ${tail}`);
   }
   if (meetSenders.length) queries.push(`{${meetSenders.map((sender) => `from:${sender}`).join(" ")}} ${tail}`);
@@ -75,6 +92,9 @@ export function addressesIn(header: string): string[] {
 }
 
 function clientsOf(address: string, watchlist: Watchlist): string[] {
+  // Un contacto cargado por su dirección dice más que el dominio que comparte con otros.
+  const exact = watchlist.addresses.get(address);
+  if (exact) return exact;
   const domain = domainOf(address);
   if (!domain) return [];
   return [...watchlist.domains].filter(([own]) => domain === own || domain.endsWith(`.${own}`)).flatMap(([, clientIds]) => clientIds);

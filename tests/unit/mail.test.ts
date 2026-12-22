@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { addressesIn, buildWatchlist, captureBody, gmailQueries, htmlToText, matchClients, messageText, splitQuoted, type GmailMessage, type MailClient } from "@/domain/mail";
 import { seal, unseal } from "@/server/token-vault";
 
-const client = (id: string, domains: string, extra: Partial<MailClient> = {}): MailClient => ({ id, name: id, domains, active: true, internal: false, ...extra });
+const client = (id: string, domains: string, extra: Partial<MailClient> = {}): MailClient => ({ id, name: id, domains, contact: "", active: true, internal: false, ...extra });
 
 describe("qué correo se mira", () => {
   const watchlist = buildWatchlist(
@@ -14,6 +14,25 @@ describe("qué correo se mira", () => {
     expect([...watchlist.domains.keys()]).toEqual(["acme.com", "acme.com.ar", "sur.com"]);
     expect(watchlist.ignored.map((row) => row.domain)).toEqual(["gmail.com", "turm.com.ar"]);
     expect(watchlist.unreachable).toEqual(["Chico", "Raro", "Vacío"]);
+  });
+
+  it("reconoce la dirección exacta de un contacto, nunca todo gmail.com", () => {
+    const list = buildWatchlist(
+      [
+        client("Nick", "", { contact: "Nick, NickTours@gmail.com / +591 700\nSocia: (ana.b@hotmail.com). Lo lleva agus@turm.com.ar o pablo@gmail.com" }),
+        client("Acme", "acme.com"),
+        client("Beta", "", { contact: "beta@acme.com" }),
+        client("Viejo", "", { contact: "viejo@gmail.com", active: false }),
+      ],
+      ["lucas@turm.com.ar", "pablo@gmail.com"],
+    );
+    expect([...list.addresses.keys()]).toEqual(["nicktours@gmail.com", "ana.b@hotmail.com", "beta@acme.com"]);
+    expect(list.unreachable).toEqual([]);
+    expect(gmailQueries(list, [], new Date(0))[0]).toBe("{from:acme.com to:acme.com cc:acme.com from:ana.b@hotmail.com to:ana.b@hotmail.com cc:ana.b@hotmail.com from:nicktours@gmail.com to:nicktours@gmail.com cc:nicktours@gmail.com} after:0 -in:drafts -in:chats");
+    expect(matchClients("nicktours@gmail.com", [], list)).toEqual({ related: true, clientId: "Nick" });
+    expect(matchClients("lucas@turm.com.ar", ["ana.b@hotmail.com"], list)).toEqual({ related: true, clientId: "Nick" });
+    expect(matchClients("beta@acme.com", [], list)).toEqual({ related: true, clientId: "Beta" });
+    for (const other of ["otro@gmail.com", "xnicktours@gmail.com", "viejo@gmail.com"]) expect(matchClients(other, ["lucas@turm.com.ar"], list).related).toBe(false);
   });
 
   it("busca solo esos dominios y las notas de Meet", () => {

@@ -182,7 +182,7 @@ export function ClientFields({ client }: { client?: { name: string; domains: str
         </label>
       </div>
       <label>
-        Contacto (nombres, mails, teléfonos)
+        Contacto (nombres, mails, teléfonos). Lo que escriban desde estos mails también entra a Captura, aunque sean de Gmail o Hotmail
         <textarea name="contact" defaultValue={client?.contact} style={{ minHeight: 64 }} />
       </label>
       <label>

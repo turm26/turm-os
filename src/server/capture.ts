@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, lte, sql } from "drizzle-orm";
+import { and, asc, desc, eq, lte, ne, sql } from "drizzle-orm";
 import type { Db } from "@/db/client";
 import * as t from "@/db/schema";
 import { toProposals, type ExtractionContext } from "@/domain/capture";
@@ -63,11 +63,27 @@ export async function processPendingCaptures(extractor: Extractor, db: Db, limit
     });
     if (!capture) break;
 
-    const clients = await db.select({ id: t.clients.id, domains: t.clients.domains }).from(t.clients);
+    const clients = await db.select({ id: t.clients.id, domains: t.clients.domains }).from(t.clients).where(eq(t.clients.internal, false));
     const fixedClientId = capture.clientId ?? clientForAddress(capture.fromAddress, clients);
     const context = await extractionContext(db, fixedClientId, capture.brandId);
+    const previous = capture.threadKey
+      ? await db
+          .select({ title: t.captureItems.title })
+          .from(t.captureItems)
+          .innerJoin(t.captures, eq(t.captureItems.captureId, t.captures.id))
+          .where(and(eq(t.captures.threadKey, capture.threadKey), ne(t.captures.id, capture.id)))
+          .orderBy(desc(t.captureItems.createdAt))
+          .limit(40)
+      : [];
     try {
-      const result = await extractor(context, { source: capture.source, subject: capture.subject, body: capture.body, fromAddress: capture.fromAddress });
+      const result = await extractor(context, {
+        source: capture.source,
+        subject: capture.subject,
+        body: capture.body,
+        fromAddress: capture.fromAddress,
+        receivedOn: capture.receivedAt ? todayInZone(undefined, capture.receivedAt) : null,
+        alreadyProposed: previous.map((item) => item.title),
+      });
       const proposals = toProposals(result.output, context);
       const clientId = fixedClientId ?? (proposals.length > 0 && proposals.every((proposal) => proposal.clientId === proposals[0]!.clientId) ? proposals[0]!.clientId : null);
       await recordExtraction(db, { captureId: capture.id, ok: true, proposals, clientId, model: result.model, inputTokens: result.inputTokens, outputTokens: result.outputTokens });

@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray, isNull } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, notInArray, or, type SQL } from "drizzle-orm";
 import { z } from "zod";
 import type { Db, Tx } from "@/db/client";
 import * as t from "@/db/schema";
@@ -41,6 +41,18 @@ async function activeTeamMember(tx: Tx, teamId: string) {
   if (!person.active) throw new UserError(`${person.name} ya no está activa en el equipo`);
   return person;
 }
+
+/** De dónde vienen las capturas privadas: el correo de una persona. */
+const PRIVATE_SOURCES: (typeof t.captures.$inferSelect)["source"][] = ["gmail", "meet"];
+
+/** Lo que entra por el correo de alguien lo ven esa persona y el propietario; el resto, todos. */
+export function visibleTo(viewer: Pick<Actor, "id" | "role">): SQL | undefined {
+  if (viewer.role === "owner") return undefined;
+  return or(notInArray(t.captures.source, PRIVATE_SOURCES), eq(t.captures.createdById, viewer.id));
+}
+
+const visibleCapture = (tx: Tx, actor: Actor, captureId: string) =>
+  one(tx.select().from(t.captures).where(and(eq(t.captures.id, captureId), visibleTo(actor))), "No existe esa captura");
 
 // --- Accesos (solo propietario) ---
 
@@ -335,7 +347,7 @@ export const createCapture = (db: Db, actor: Actor, input: unknown) =>
 
 export const discardCapture = (db: Db, actor: Actor, input: unknown) =>
   perform(db, actor, { input, schema: z.object({ captureId: uuidSchema }) }, async (tx, data, log) => {
-    const capture = await one(tx.select().from(t.captures).where(eq(t.captures.id, data.captureId)), "No existe esa captura");
+    const capture = await visibleCapture(tx, actor, data.captureId);
     await tx.update(t.captures).set({ state: "discarded" }).where(eq(t.captures.id, capture.id));
     await tx
       .update(t.captureItems)
@@ -347,7 +359,7 @@ export const discardCapture = (db: Db, actor: Actor, input: unknown) =>
 
 export const retryCapture = (db: Db, actor: Actor, input: unknown) =>
   perform(db, actor, { input, schema: z.object({ captureId: uuidSchema }) }, async (tx, data, log) => {
-    const capture = await one(tx.select().from(t.captures).where(eq(t.captures.id, data.captureId)), "No existe esa captura");
+    const capture = await visibleCapture(tx, actor, data.captureId);
     if (capture.state !== "failed") throw new UserError("Esta captura no falló");
     await tx.update(t.captures).set({ state: "pending", attempts: 0, error: null, nextAttemptAt: new Date() }).where(eq(t.captures.id, capture.id));
     await log("capture.retry", `${actor.name} volvió a mandar una captura a la IA`, capture.clientId);
@@ -405,14 +417,16 @@ export const recordExtraction = (
     const clientId = capture.clientId ?? (input.clientId && clientIds.has(input.clientId) ? input.clientId : null);
     await tx
       .update(t.captures)
-      .set({ state: "done", error: null, clientId, model: input.model, inputTokens: input.inputTokens, outputTokens: input.outputTokens, processedAt: new Date() })
+      // De un mail sin nada para proponer no hace falta guardar el contenido.
+      .set({ ...(input.proposals.length === 0 && PRIVATE_SOURCES.includes(capture.source) ? { body: "" } : {}), state: "done", error: null, clientId, model: input.model, inputTokens: input.inputTokens, outputTokens: input.outputTokens, processedAt: new Date() })
       .where(eq(t.captures.id, capture.id));
     await log("capture.done", `La IA propuso ${input.proposals.length} ${input.proposals.length === 1 ? "elemento" : "elementos"} para revisar`, clientId);
     return null;
   });
 
-async function proposedItem(tx: Tx, itemId: string) {
+async function proposedItem(tx: Tx, actor: Actor, itemId: string) {
   const item = await one(tx.select().from(t.captureItems).where(eq(t.captureItems.id, itemId)), "No existe esa propuesta");
+  await visibleCapture(tx, actor, item.captureId);
   if (item.state !== "proposed") throw new UserError("Esta propuesta ya se revisó");
   return item;
 }
@@ -436,7 +450,7 @@ export const updateItem = (db: Db, actor: Actor, input: unknown) =>
       }),
     },
     async (tx, data, log) => {
-      const item = await proposedItem(tx, data.itemId);
+      const item = await proposedItem(tx, actor, data.itemId);
       const next = { ...item, ...Object.fromEntries(Object.entries(data).filter(([, value]) => value !== undefined)) } as typeof item;
       // Cambiar de cliente deja sin marca; con una sola marca, se elige esa.
       if (data.clientId !== undefined && data.clientId !== item.clientId) {
@@ -474,20 +488,20 @@ export const updateItem = (db: Db, actor: Actor, input: unknown) =>
 
 export const approveItem = (db: Db, actor: Actor, input: unknown) =>
   perform(db, actor, { input, schema: z.object({ itemId: uuidSchema }) }, async (tx, data, log) => {
-    const item = await proposedItem(tx, data.itemId);
+    const item = await proposedItem(tx, actor, data.itemId);
     if (!item.clientId) throw new UserError("Elegí el cliente antes de aprobar");
     const name = await clientName(tx, item.clientId);
     const reviewed = { state: "approved" as const, reviewedById: actor.id, reviewedAt: new Date() };
 
     if (item.kind === "decision") {
       if (item.brandId) await brandOfClient(tx, item.brandId, item.clientId);
-      const [capture] = await tx.select({ createdAt: t.captures.createdAt }).from(t.captures).where(eq(t.captures.id, item.captureId));
+      const [capture] = await tx.select({ createdAt: t.captures.createdAt, receivedAt: t.captures.receivedAt }).from(t.captures).where(eq(t.captures.id, item.captureId));
       await tx.insert(t.decisions).values({
         clientId: item.clientId,
         brandId: item.brandId,
         title: item.title,
         detail: item.detail,
-        decidedOn: todayInZone(undefined, capture?.createdAt ?? new Date()),
+        decidedOn: todayInZone(undefined, capture?.receivedAt ?? capture?.createdAt ?? new Date()),
         captureItemId: item.id,
         createdById: actor.id,
       });
@@ -510,7 +524,7 @@ export const discardItems = (db: Db, actor: Actor, input: unknown) =>
     const items = await tx
       .update(t.captureItems)
       .set({ state: "discarded", reviewedById: actor.id, reviewedAt: new Date() })
-      .where(and(inArray(t.captureItems.id, data.itemIds), eq(t.captureItems.state, "proposed")))
+      .where(and(inArray(t.captureItems.id, data.itemIds), eq(t.captureItems.state, "proposed"), inArray(t.captureItems.captureId, tx.select({ id: t.captures.id }).from(t.captures).where(visibleTo(actor)))))
       .returning({ id: t.captureItems.id, clientId: t.captureItems.clientId });
     if (items.length > 0) await log("item.discard", `${actor.name} descartó ${items.length} ${items.length === 1 ? "propuesta" : "propuestas"}`, items[0]!.clientId);
     return { discarded: items.length };

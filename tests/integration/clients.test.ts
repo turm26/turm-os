@@ -106,11 +106,11 @@ describe("clientes internos", () => {
     must(await ops.createClient(db, actor, { name: "Enotek" }));
     const turm = must(await ops.createClient(db, actor, { name: "Turm", internal: true })).clientId;
     must(await ops.createBrand(db, actor, { clientId: turm, name: "AI Solutions", tableroKey: "turm" }));
-    expect((await dashboard(db)).clients).toBe(1);
+    expect((await dashboard(db, world.ownerActor)).clients).toBe(1);
     const list = await clientList(db);
     expect(list.filter((client) => client.internal).map((client) => client.name)).toEqual(["Turm"]);
 
     must(await ops.updateClient(db, actor, { clientId: turm, name: "Turm", active: true, internal: false }));
-    expect((await dashboard(db)).clients).toBe(2);
+    expect((await dashboard(db, world.ownerActor)).clients).toBe(2);
   });
 });

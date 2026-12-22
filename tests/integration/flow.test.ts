@@ -92,7 +92,7 @@ describe("captura", () => {
     const { agus, vale, clientId, hogar, autos } = await setup();
     const [capture] = await db
       .insert(t.captures)
-      .values({ source: "gmail", subject: "Re: campaña", body: "Mail largo", fromAddress: "Marta <marta@ventas.grupo-sur.com>" })
+      .values({ source: "gmail", subject: "Re: campaña", body: "Mail largo", fromAddress: "Marta <marta@ventas.grupo-sur.com>", createdById: actor.id })
       .returning();
 
     const { extractor, seen } = fakeExtractor(() => ({
@@ -107,11 +107,11 @@ describe("captura", () => {
     // El dominio del remitente alcanzó para saber el cliente.
     expect(seen[0]!.fixedClientId).toBe(clientId);
 
-    const inbox = await captureInbox(db);
+    const inbox = await captureInbox(db, world.ownerActor);
     const [first, second, decision] = inbox.groups[0]!.items;
     expect(first).toMatchObject({ clientId, brandId: hogar, assigneeId: agus, dueDate: "2026-12-23" });
     expect(second).toMatchObject({ clientId, brandId: null, assigneeId: null });
-    expect((await dashboard(db)).proposed).toBe(3);
+    expect((await dashboard(db, world.ownerActor)).proposed).toBe(3);
 
     // Sin marca ni responsable no se aprueba; al elegir la marca se completa lo que falta.
     expect(await ops.approveItem(db, actor, { itemId: second!.id })).toEqual({ ok: false, message: "Elegí la marca: es el proyecto del Tablero donde va la tarea" });
@@ -190,7 +190,7 @@ describe("captura", () => {
     const { extractor } = fakeExtractor(() => ({ client_key: null, items: [{ kind: "decision", title: "Algo", detail: "", quote: "", brand_key: null, service: null, assignee_key: null, due_date: null }] }));
     await processPendingCaptures(extractor, db);
     must(await ops.discardCapture(db, actor, { captureId }));
-    expect((await captureInbox(db)).groups).toHaveLength(0);
+    expect((await captureInbox(db, world.ownerActor)).groups).toHaveLength(0);
     expect(await ops.createCapture(db, actor, { body: "corto" })).toMatchObject({ ok: false });
   });
 });

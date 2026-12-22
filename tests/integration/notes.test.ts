@@ -42,7 +42,7 @@ describe("notas de reuniones presenciales", () => {
     };
     await processPendingCaptures(extractor, db);
     expect(seen[0]).toMatchObject({ fixedClientId: clientId, fixedBrandId: hogar });
-    const [item] = (await captureInbox(db)).groups[0]!.items;
+    const [item] = (await captureInbox(db, world.ownerActor)).groups[0]!.items;
     // El cliente tiene dos marcas: sin la de la nota, la propuesta quedaría sin marca.
     expect(item).toMatchObject({ clientId, brandId: hogar });
 

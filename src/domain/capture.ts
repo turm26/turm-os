@@ -60,6 +60,10 @@ export interface CaptureText {
   subject: string;
   body: string;
   fromAddress?: string | null;
+  /** Fecha del mail (AAAA-MM-DD), si no es de hoy cambia lo que significa «mañana». */
+  receivedOn?: string | null;
+  /** Lo que ya se propuso en la misma conversación, para no repetirlo. */
+  alreadyProposed?: string[];
 }
 
 export const SOURCE_LABEL: Record<CaptureText["source"], string> = { manual: "Texto cargado en Turm OS", gmail: "Mail", meet: "Notas de una reunión de Google Meet", note: "Notas de una reunión presencial" };
@@ -95,6 +99,10 @@ export const SYSTEM_PROMPT = [
   "Recibís un texto (notas de una reunión, un mail o algo que pegó alguien del equipo) y devolvés las tareas y decisiones concretas que contiene.",
   "Reglas:",
   "- Una tarea es algo que alguien de Turm tiene que hacer. Una decisión es algo que se acordó con el cliente (presupuesto, enfoque, fechas, aprobaciones, cambios de alcance).",
+  "- Algo que falta hacer, pedir, conseguir o aprobar es una tarea, aunque se haya hablado con el cliente. Es decisión solo lo que ya quedó cerrado.",
+  "- En un mail escrito por alguien de Turm, lo que promete hacer es una tarea; lo que le pide al cliente en ese mismo mail ya está pedido y no lo es.",
+  "- Si hay una parte marcada como mensajes anteriores, usala solo para entender el mensaje nuevo: no propongas nada que salga únicamente de ahí.",
+  "- Si te paso una lista de lo ya propuesto en la conversación, no lo repitas ni con otras palabras.",
   "- No inventes nada: cada propuesta debe salir del texto, y en quote copiás el fragmento textual que la justifica.",
   "- Saludos, firmas, publicidad y temas sin acción no generan propuestas. Si no hay nada concreto, devolvés una lista vacía.",
   "- No repitas la misma tarea con otras palabras.",
@@ -146,7 +154,9 @@ export function buildUserPrompt(context: ExtractionContext, capture: CaptureText
     "",
     `Origen: ${SOURCE_LABEL[capture.source]}`,
     capture.fromAddress ? `Remitente: ${capture.fromAddress}` : null,
+    capture.receivedOn ? `Fecha del mail: ${capture.receivedOn}` : null,
     capture.subject ? `Asunto o título: ${redactSecrets(capture.subject)}` : null,
+    capture.alreadyProposed?.length ? `\nYa propuesto en esta conversación:\n${capture.alreadyProposed.map((title) => `- ${title}`).join("\n")}` : null,
     "",
     "<texto>",
     body,

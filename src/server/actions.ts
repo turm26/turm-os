@@ -7,6 +7,7 @@ import { changePassword, destroySession, logIn } from "./auth";
 import { actorOf, type Result } from "./core";
 import { clearLoginFailures, loginBlocked, recordLoginFailure } from "./login-throttle";
 import * as diag from "./diagnostic-ops";
+import * as mail from "./mail";
 import * as ops from "./ops";
 import { surveyBlocked, recordSurveySubmission } from "./survey-throttle";
 import { clearSessionCookie, currentUser, sessionToken, setSessionCookie } from "./session";
@@ -43,6 +44,8 @@ const WEB_OPS = {
   updateNote: ops.updateNote,
   processNote: ops.processNote,
   deleteNote: ops.deleteNote,
+  disconnectMailbox: mail.disconnectMailbox,
+  syncMailboxNow: mail.syncMailboxNow,
   createDiagnostic: diag.createDiagnostic,
   updateDiagnostic: diag.updateDiagnostic,
   renewSurveyLink: diag.renewSurveyLink,

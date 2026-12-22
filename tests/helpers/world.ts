@@ -7,7 +7,7 @@ import type { Actor } from "@/server/core";
 /** Base vacía y dos cuentas: el propietario y un usuario común. */
 export async function freshWorld() {
   const db = getDb();
-  await db.execute(sql`truncate users, sessions, activity, team, clients, brands, brand_owners, captures, capture_items, decisions, notes, diagnostics cascade`);
+  await db.execute(sql`truncate users, sessions, activity, team, clients, brands, brand_owners, captures, capture_items, mail_accounts, mail_seen, decisions, notes, diagnostics cascade`);
   // Deja solo los servicios de fábrica, como quedan después de las migraciones.
   await db.execute(sql`delete from services where key not in ('google_ads', 'meta_ads', 'seo', 'geo', 'email', 'social', 'video_ai', 'web', 'other')`);
   await db.execute(sql`update services set active = true`);

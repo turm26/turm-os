@@ -1,10 +1,14 @@
 import Link from "next/link";
 import { getDb } from "@/db/client";
 import { formatDate } from "@/domain/text";
+import { mailboxList } from "@/server/mail";
 import { dashboard } from "@/server/queries";
+import { requireUser } from "@/server/session";
 
 export default async function Home() {
-  const stats = await dashboard(getDb());
+  const user = await requireUser();
+  const [stats, mailboxes] = await Promise.all([dashboard(getDb(), user), user.role === "owner" ? mailboxList(getDb()) : []]);
+  const broken = mailboxes.filter((mailbox) => mailbox.needsReconnect);
   return (
     <>
       <div className="head">
@@ -16,6 +20,11 @@ export default async function Home() {
           Cargar notas o un mail
         </Link>
       </div>
+      {broken.length > 0 && (
+        <p className="notice">
+          Dejó de entrar correo de {broken.map((mailbox) => mailbox.email).join(" y ")}. <Link href="/correo">Volvé a conectarla</Link> y sigue desde donde quedó.
+        </p>
+      )}
       <div className="stats">
         <Link className={`stat${stats.proposed ? " hot" : ""}`} href="/captura">
           <b>{stats.proposed}</b>Propuestas para revisar

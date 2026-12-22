@@ -4,18 +4,26 @@ import type { Db } from "@/db/client";
 import * as t from "@/db/schema";
 import { estimateCostUsd } from "@/domain/capture";
 import { todayInZone } from "@/domain/text";
+import type { Actor } from "./core";
+import { visibleTo } from "./ops";
+
+type Viewer = Pick<Actor, "id" | "role">;
 
 /** Lecturas para las páginas. Ninguna escribe. */
 
-export async function dashboard(db: Db) {
+export async function dashboard(db: Db, viewer: Viewer) {
   const [[proposed], [toLoad], [processing], [failed], [clients], recent] = await Promise.all([
-    db.select({ n: count() }).from(t.captureItems).where(eq(t.captureItems.state, "proposed")),
+    db
+      .select({ n: count() })
+      .from(t.captureItems)
+      .innerJoin(t.captures, eq(t.captureItems.captureId, t.captures.id))
+      .where(and(eq(t.captureItems.state, "proposed"), visibleTo(viewer))),
     db
       .select({ n: count() })
       .from(t.captureItems)
       .where(and(eq(t.captureItems.kind, "task"), eq(t.captureItems.state, "approved"), isNull(t.captureItems.loadedAt))),
-    db.select({ n: count() }).from(t.captures).where(eq(t.captures.state, "pending")),
-    db.select({ n: count() }).from(t.captures).where(eq(t.captures.state, "failed")),
+    db.select({ n: count() }).from(t.captures).where(and(eq(t.captures.state, "pending"), visibleTo(viewer))),
+    db.select({ n: count() }).from(t.captures).where(and(eq(t.captures.state, "failed"), visibleTo(viewer))),
     db.select({ n: count() }).from(t.clients).where(and(eq(t.clients.active, true), eq(t.clients.internal, false))),
     db
       .select({ id: t.decisions.id, title: t.decisions.title, decidedOn: t.decisions.decidedOn, clientId: t.decisions.clientId, clientName: t.clients.name })
@@ -27,10 +35,6 @@ export async function dashboard(db: Db) {
   return { proposed: proposed!.n, toLoad: toLoad!.n, processing: processing!.n, failed: failed!.n, clients: clients!.n, recentDecisions: recent };
 }
 
-export async function proposedCount(db: Db): Promise<number> {
-  const [row] = await db.select({ n: count() }).from(t.captureItems).where(eq(t.captureItems.state, "proposed"));
-  return row!.n;
-}
 
 export async function clientList(db: Db) {
   const [clients, brands, lastDecision, pendingTasks] = await Promise.all([
@@ -90,15 +94,15 @@ export async function pickers(db: Db) {
 }
 export type Pickers = Awaited<ReturnType<typeof pickers>>;
 
-export async function captureInbox(db: Db) {
+export async function captureInbox(db: Db, viewer: Viewer) {
   const [waiting, failed, items] = await Promise.all([
-    db.select({ id: t.captures.id, subject: t.captures.subject, attempts: t.captures.attempts, createdAt: t.captures.createdAt }).from(t.captures).where(eq(t.captures.state, "pending")).orderBy(asc(t.captures.createdAt)),
-    db.select({ id: t.captures.id, subject: t.captures.subject, error: t.captures.error, createdAt: t.captures.createdAt }).from(t.captures).where(eq(t.captures.state, "failed")).orderBy(desc(t.captures.createdAt)),
+    db.select({ id: t.captures.id, subject: t.captures.subject, attempts: t.captures.attempts, createdAt: t.captures.createdAt }).from(t.captures).where(and(eq(t.captures.state, "pending"), visibleTo(viewer))).orderBy(asc(t.captures.createdAt)),
+    db.select({ id: t.captures.id, subject: t.captures.subject, error: t.captures.error, createdAt: t.captures.createdAt }).from(t.captures).where(and(eq(t.captures.state, "failed"), visibleTo(viewer))).orderBy(desc(t.captures.createdAt)),
     db
-      .select({ item: t.captureItems, capture: { id: t.captures.id, subject: t.captures.subject, source: t.captures.source, createdAt: t.captures.createdAt, body: t.captures.body } })
+      .select({ item: t.captureItems, capture: { id: t.captures.id, subject: t.captures.subject, source: t.captures.source, createdAt: t.captures.createdAt, receivedAt: t.captures.receivedAt, mailbox: t.captures.mailbox, fromAddress: t.captures.fromAddress, sourceUrl: t.captures.sourceUrl } })
       .from(t.captureItems)
       .innerJoin(t.captures, eq(t.captureItems.captureId, t.captures.id))
-      .where(eq(t.captureItems.state, "proposed"))
+      .where(and(eq(t.captureItems.state, "proposed"), visibleTo(viewer)))
       .orderBy(desc(t.captures.createdAt), asc(t.captureItems.createdAt)),
   ]);
   const groups: { capture: (typeof items)[number]["capture"]; items: (typeof items)[number]["item"][] }[] = [];

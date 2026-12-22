@@ -5,6 +5,12 @@ x-app-env: &app-env
   APP_URL: ${APP_URL:-http://localhost:3100}
   APP_TIMEZONE: ${APP_TIMEZONE:-America/Argentina/Buenos_Aires}
 
+x-google-env: &google-env
+  GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+  GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+  MAIL_TOKEN_KEY: ${MAIL_TOKEN_KEY:-}
+  MEET_NOTES_SENDERS: ${MEET_NOTES_SENDERS:-}
+
 services:
   db:
     image: postgres:17
@@ -34,7 +40,8 @@ services:
   app:
     image: turm-os-app
     restart: unless-stopped
-    environment: *app-env
+    environment:
+      <<: [*app-env, *google-env]
     ports:
       - "${APP_BIND:-127.0.0.1}:${APP_PORT:-3100}:3100"
     depends_on:
@@ -53,7 +60,7 @@ services:
     restart: unless-stopped
     command: ["node", "dist/worker.mjs"]
     environment:
-      <<: *app-env
+      <<: [*app-env, *google-env]
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       CAPTURE_MODEL: ${CAPTURE_MODEL:-claude-haiku-5-5}
     depends_on:

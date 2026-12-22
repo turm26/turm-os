@@ -1,0 +1,161 @@
+import { eq, sql } from "drizzle-orm";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import * as t from "@/db/schema";
+import type { CaptureText } from "@/domain/capture";
+import type { Extractor } from "@/server/capture-ai";
+import { processPendingCaptures } from "@/server/capture";
+import { connectMailbox, disconnectMailbox, mailboxList, syncDueMailboxes, syncMailboxNow } from "@/server/mail";
+import * as ops from "@/server/ops";
+import { captureInbox, dashboard } from "@/server/queries";
+import { fakeGoogle, type FakeMail } from "../helpers/fake-google";
+import { freshWorld, must } from "../helpers/world";
+
+const LUCAS = "lucas@turm.com.ar";
+const INFO = "info@turm.com.ar";
+let world: Awaited<ReturnType<typeof freshWorld>>;
+
+beforeEach(async () => {
+  world = await freshWorld();
+  Object.assign(process.env, { MAIL_TOKEN_KEY: "ab".repeat(32), GOOGLE_CLIENT_ID: "id", GOOGLE_CLIENT_SECRET: "secreto" });
+});
+afterEach(() => vi.unstubAllGlobals());
+
+const connect = (email: string) => connectMailbox(world.db, world.ownerActor, { email, refreshToken: `r:${email}` });
+const dueNow = () => world.db.update(t.mailAccounts).set({ nextSyncAt: new Date(0) });
+const addClient = async (name: string, domains: string) => must(await ops.createClient(world.db, world.ownerActor, { name, domains })).clientId;
+
+const nothing: Extractor = async () => ({ output: { client_key: null, items: [] }, model: "x", inputTokens: 1, outputTokens: 1 });
+const oneTask =
+  (title: string, seen: CaptureText[] = []): Extractor =>
+  async (_context, capture) => {
+    seen.push(capture);
+    return { output: { client_key: null, items: [{ kind: "task", title, detail: "", quote: "", brand_key: null, service: null, assignee_key: null, due_date: null }] }, model: "x", inputTokens: 1, outputTokens: 1 };
+  };
+
+describe("dos casillas de la misma persona", () => {
+  it("trae lo de clientes de las dos, sin repetir un mail ni unas notas que estén en ambas", async () => {
+    const { db } = world;
+    const acme = await addClient("Acme", "acme.com");
+    const shared: FakeMail = { id: "a1", from: "Ana <ana@acme.com>", to: `${LUCAS}, ${INFO}`, subject: "Campaña", text: "Pausen la campaña de Google", messageId: "<uno@acme.com>" };
+    const notes = (id: string): FakeMail => ({ id, from: "Gemini <gemini-notes@google.com>", subject: "Notas: Acme", text: "Resumen de la reunión", html: '<a href="https://docs.google.com/document/d/1AbCdEfGhIjKlMnOpQrStUv/edit">Abrir</a>' });
+    const google = fakeGoogle({
+      [LUCAS]: [shared, notes("a2"), { id: "a3", from: "banco@banco.com", to: LUCAS, text: "Tu resumen" }],
+      [INFO]: [{ ...shared, id: "b1" }, notes("b2"), { id: "b3", from: `Turm <${INFO}>`, to: "ana@acme.com", subject: "Presupuesto", text: "Mañana te lo mando", messageId: "<dos@turm>" }],
+    });
+    must(await connect(LUCAS));
+    must(await connect(INFO));
+    expect(await syncDueMailboxes(db)).toBe(3);
+
+    const captures = await db.select().from(t.captures);
+    expect(captures.map((row) => [row.source, row.subject, row.clientId]).sort()).toEqual([
+      ["gmail", "Campaña", acme],
+      ["gmail", "Presupuesto", acme],
+      ["meet", "Notas: Acme", null],
+    ]);
+    expect(captures.find((row) => row.subject === "Presupuesto")!.mailbox).toBe(INFO);
+    expect(captures.find((row) => row.source === "meet")!.sourceUrl).toBe("https://docs.google.com/document/d/1AbCdEfGhIjKlMnOpQrStUv");
+    // El mail del banco ni siquiera se abrió.
+    expect(google.read).not.toContain(`${LUCAS}:a3`);
+
+    // La siguiente vuelta no relee nada, y antes de los 5 minutos no hay vuelta.
+    const reads = google.read.length;
+    expect(await syncDueMailboxes(db)).toBe(0);
+    await dueNow();
+    expect(await syncDueMailboxes(db)).toBe(0);
+    expect(google.read).toHaveLength(reads);
+  });
+
+  it("no entra nada anterior a la conexión", async () => {
+    await addClient("Acme", "acme.com");
+    fakeGoogle({ [LUCAS]: [{ id: "a1", from: "ana@acme.com", text: "Mail viejo", at: Date.now() - 86_400_000 }] });
+    must(await connect(LUCAS));
+    expect(await syncDueMailboxes(world.db)).toBe(0);
+  });
+
+  it("si falla una casilla la otra sigue; al reconectar retoma desde donde quedó", async () => {
+    const { db } = world;
+    await addClient("Acme", "acme.com");
+    const google = fakeGoogle({ [LUCAS]: [{ id: "a1", from: "ana@acme.com", text: "Uno", messageId: "<1@a>" }], [INFO]: [{ id: "b1", from: "ana@acme.com", text: "Dos", messageId: "<2@a>" }] });
+    must(await connect(LUCAS));
+    must(await connect(INFO));
+    google.revoked.add(LUCAS);
+    google.down.add(INFO);
+    expect(await syncDueMailboxes(db)).toBe(0);
+    let boxes = await mailboxList(db);
+    expect(boxes.map((box) => [box.email, box.needsReconnect, box.lastError])).toEqual([
+      [LUCAS, true, "Google ya no acepta el permiso de esta casilla"],
+      [INFO, false, "Gmail respondió 503"],
+    ]);
+
+    google.down.clear();
+    await dueNow();
+    expect(await syncDueMailboxes(db)).toBe(1);
+    google.revoked.clear();
+    must(await connect(LUCAS));
+    expect(await syncDueMailboxes(db)).toBe(1);
+    boxes = await mailboxList(db);
+    expect(boxes.every((box) => !box.needsReconnect && !box.lastError && box.lastWeek === 1)).toBe(true);
+  });
+
+  it("guarda el permiso cifrado y al desconectar lo borra y lo anula en Google", async () => {
+    const { db, ownerActor, memberActor } = world;
+    const google = fakeGoogle({});
+    must(await connect(LUCAS));
+    const [account] = await db.select().from(t.mailAccounts);
+    expect(account!.refreshTokenEnc).not.toContain(LUCAS);
+    expect(await connectMailbox(db, memberActor, { email: "ana@turm.com.ar", refreshToken: "r:x" })).toMatchObject({ ok: false });
+    expect(await syncMailboxNow(db, memberActor, { accountId: account!.id })).toMatchObject({ ok: false });
+    expect(must(await disconnectMailbox(db, ownerActor, { accountId: account!.id }))).toEqual({ revoked: true });
+    expect(google.revoked.has(LUCAS)).toBe(true);
+    expect(await db.select().from(t.mailAccounts)).toHaveLength(0);
+  });
+});
+
+describe("del mail a la bandeja", () => {
+  it("en una respuesta, la IA sabe qué se propuso antes y qué es texto citado", async () => {
+    const { db } = world;
+    await addClient("Acme", "acme.com");
+    const mails: FakeMail[] = [{ id: "a1", from: "ana@acme.com", to: LUCAS, subject: "Piezas", text: "Suban las piezas nuevas", messageId: "<1@a>" }];
+    fakeGoogle({ [LUCAS]: mails });
+    must(await connect(LUCAS));
+    await syncDueMailboxes(db);
+    await processPendingCaptures(oneTask("Subir piezas"), db);
+
+    mails.push({ id: "a2", from: LUCAS, to: "ana@acme.com", subject: "Re: Piezas", text: "Mañana las subo\n\nEl mar, 22 dic 2026, Ana escribió:\n> Suban las piezas nuevas", messageId: "<2@t>", references: "<1@a>" });
+    await dueNow();
+    expect(await syncDueMailboxes(db)).toBe(1);
+    const seen: CaptureText[] = [];
+    await processPendingCaptures(oneTask("Otra", seen), db);
+    expect(seen[0]!.alreadyProposed).toEqual(["Subir piezas"]);
+    expect(seen[0]!.body).toMatch(/^Para: ana@acme.com\n\nMañana las subo\n\n\[Mensajes anteriores/);
+  });
+
+  it("si no hay nada para proponer no conserva el contenido", async () => {
+    const { db } = world;
+    await addClient("Acme", "acme.com");
+    fakeGoogle({ [LUCAS]: [{ id: "a1", from: "ana@acme.com", text: "¡Gracias!", messageId: "<1@a>" }] });
+    must(await connect(LUCAS));
+    await syncDueMailboxes(db);
+    await processPendingCaptures(nothing, db);
+    expect((await db.select().from(t.captures))[0]).toMatchObject({ state: "done", body: "" });
+  });
+
+  it("lo que entró por el correo de Lucas no lo ve ni lo toca otro usuario", async () => {
+    const { db, ownerActor, memberActor } = world;
+    await addClient("Acme", "acme.com");
+    fakeGoogle({ [LUCAS]: [{ id: "a1", from: "ana@acme.com", text: "Suban las piezas", messageId: "<1@a>" }] });
+    must(await connect(LUCAS));
+    await syncDueMailboxes(db);
+    await processPendingCaptures(oneTask("Subir piezas"), db);
+    const [item] = await db.select().from(t.captureItems);
+
+    expect((await captureInbox(db, memberActor)).groups).toHaveLength(0);
+    expect((await dashboard(db, memberActor)).proposed).toBe(0);
+    expect(await ops.updateItem(db, memberActor, { itemId: item!.id, title: "x" })).toMatchObject({ ok: false });
+    expect(must(await ops.discardItems(db, memberActor, { itemIds: [item!.id] }))).toEqual({ discarded: 0 });
+    expect(await ops.discardCapture(db, memberActor, { captureId: item!.captureId })).toMatchObject({ ok: false });
+    expect((await captureInbox(db, ownerActor)).groups).toHaveLength(1);
+    expect(must(await ops.discardItems(db, ownerActor, { itemIds: [item!.id] }))).toEqual({ discarded: 1 });
+    expect(await db.select({ n: sql`1` }).from(t.captureItems).where(eq(t.captureItems.state, "proposed"))).toHaveLength(0);
+  });
+});

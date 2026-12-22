@@ -10,7 +10,7 @@ export const dynamic = "force-dynamic";
 
 export default async function AppLayout({ children }: { children: ReactNode }) {
   const user = await requireUser();
-  const stats = await dashboard(getDb());
+  const stats = await dashboard(getDb(), user);
   const links = [
     { href: "/", label: "Inicio" },
     { href: "/reuniones", label: "Reuniones" },
@@ -21,7 +21,8 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
     { href: "/equipo", label: "Equipo" },
     ...(user.role === "owner"
       ? [
-          { href: "/accesos", label: "Accesos", sep: true },
+          { href: "/correo", label: "Correo", sep: true },
+          { href: "/accesos", label: "Accesos" },
           { href: "/servicios", label: "Servicios" },
           { href: "/registro", label: "Registro de cambios" },
         ]

@@ -136,6 +136,44 @@ export const captureState = pgEnum("capture_state", ["pending", "done", "failed"
 export const captureItemKind = pgEnum("capture_item_kind", ["task", "decision"]);
 export const captureItemState = pgEnum("capture_item_state", ["proposed", "approved", "discarded"]);
 
+/**
+ * Casillas de Gmail conectadas en modo solo lectura. Una persona puede tener varias.
+ * El permiso de Google se guarda cifrado (ver token-vault.ts): una copia de la base no alcanza para usarlo.
+ */
+export const mailAccounts = pgTable(
+  "mail_accounts",
+  {
+    id: id(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    email: text("email").notNull().unique(),
+    refreshTokenEnc: text("refresh_token_enc").notNull(),
+    /** Google rechazó el permiso (se revocó o cambió la contraseña): hay que volver a conectarla. */
+    needsReconnect: boolean("needs_reconnect").notNull().default(false),
+    lastError: text("last_error"),
+    /** Nunca se lee nada anterior a este momento. */
+    connectedAt: timestamp("connected_at", { withTimezone: true }).notNull().defaultNow(),
+    /** Comienzo de la última revisión completa: la siguiente sigue desde ahí. */
+    lastSyncAt: timestamp("last_sync_at", { withTimezone: true }),
+    nextSyncAt: timestamp("next_sync_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [index("mail_accounts_user_idx").on(table.userId)],
+);
+
+/** Mails ya vistos de cada casilla, para no volver a pedirlos. Solo el identificador, nunca el contenido. */
+export const mailSeen = pgTable(
+  "mail_seen",
+  {
+    accountId: uuid("account_id")
+      .notNull()
+      .references(() => mailAccounts.id, { onDelete: "cascade" }),
+    messageId: text("message_id").notNull(),
+    seenAt: timestamp("seen_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [primaryKey({ columns: [table.accountId, table.messageId] })],
+);
+
 export const captures = pgTable(
   "captures",
   {
@@ -146,6 +184,14 @@ export const captures = pgTable(
     fromAddress: text("from_address"),
     /** Id del mail o del documento de origen: evita procesar dos veces lo mismo. */
     externalId: text("external_id").unique(),
+    /** Casilla por la que entró. Queda escrita aunque después se desconecte. */
+    mailbox: text("mailbox"),
+    /** Conversación a la que pertenece el mail, igual en todas las casillas. */
+    threadKey: text("thread_key"),
+    /** Dirección para abrir el original (Gmail o el documento de las notas). */
+    sourceUrl: text("source_url"),
+    /** Cuándo llegó el mail, que puede ser antes de que se cargara acá. */
+    receivedAt: timestamp("received_at", { withTimezone: true }),
     /** Cliente elegido o reconocido antes de pasar por la IA. */
     clientId: uuid("client_id").references(() => clients.id, { onDelete: "set null" }),
     /** Marca elegida de antemano (por ejemplo, en una nota de reunión). */
@@ -161,7 +207,7 @@ export const captures = pgTable(
     createdAt: createdAt(),
     processedAt: timestamp("processed_at", { withTimezone: true }),
   },
-  (table) => [index("captures_queue_idx").on(table.state, table.nextAttemptAt)],
+  (table) => [index("captures_queue_idx").on(table.state, table.nextAttemptAt), index("captures_thread_idx").on(table.threadKey)],
 );
 
 export const captureItems = pgTable(

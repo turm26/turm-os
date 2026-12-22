@@ -5,19 +5,21 @@ import { getDb } from "@/db/client";
 import { SOURCE_LABEL } from "@/domain/capture";
 import { aiLooksStuck, formatDateTime } from "@/domain/text";
 import { captureInbox, captureUsageThisMonth, pickers } from "@/server/queries";
+import { requireUser } from "@/server/session";
 
 export const metadata: Metadata = { title: "Captura · Turm OS" };
 
 export default async function CapturePage() {
+  const user = await requireUser();
   const db = getDb();
-  const [inbox, options, usage] = await Promise.all([captureInbox(db), pickers(db), captureUsageThisMonth(db)]);
+  const [inbox, options, usage] = await Promise.all([captureInbox(db, user), pickers(db), captureUsageThisMonth(db)]);
   const stuck = aiLooksStuck(inbox.waiting.map((capture) => ({ attempts: capture.attempts, since: capture.createdAt })));
   return (
     <>
       <div className="head">
         <div>
           <h1>Captura</h1>
-          <p>Pegás notas de una reunión o un mail, la IA propone tareas y decisiones, y vos aprobás. Nada se crea sin tu aprobación.</p>
+          <p>De los mails de clientes, las notas de Meet y lo que pegues acá, la IA propone tareas y decisiones, y vos aprobás. Nada se crea sin tu aprobación.</p>
         </div>
       </div>
 
@@ -71,8 +73,21 @@ export default async function CapturePage() {
                   <div>
                     <b>{group.capture.subject || "Sin título"}</b>{" "}
                     <span className="faint">
-                      · {SOURCE_LABEL[group.capture.source]} · {formatDateTime(group.capture.createdAt)}
+                      · {SOURCE_LABEL[group.capture.source]} · {formatDateTime(group.capture.receivedAt ?? group.capture.createdAt)}
                     </span>
+                    {group.capture.mailbox && (
+                      <div className="faint">
+                        {group.capture.fromAddress ? `De ${group.capture.fromAddress} · ` : ""}Entró por {group.capture.mailbox}
+                        {group.capture.sourceUrl && (
+                          <>
+                            {" · "}
+                            <a href={group.capture.sourceUrl} target="_blank" rel="noreferrer">
+                              Abrir el original
+                            </a>
+                          </>
+                        )}
+                      </div>
+                    )}
                   </div>
                   <OpButton op="discardItems" input={{ itemIds: group.items.map((item) => item.id) }} label="Descartar todo" confirm="¿Descartar todas?" kind="danger" />
                 </div>

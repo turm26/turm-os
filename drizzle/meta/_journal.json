@@ -85,6 +85,13 @@
       "when": 1798040954157,
       "tag": "0011_conexion_tablero",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1798041905938,
+      "tag": "0012_revision_simple",
+      "breakpoints": true
     }
   ]
 }

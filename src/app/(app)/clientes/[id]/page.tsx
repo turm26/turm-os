@@ -74,7 +74,7 @@ export default async function ClientPage({ params }: { params: Promise<{ id: str
                     <span className="faint">
                       {formatDate(decision.decidedOn)}
                       {decision.brandName && ` · ${decision.brandName}`}
-                      {decision.fromCapture && " · desde Captura"}
+                      {decision.fromCapture && " · de un mail o una reunión"}
                     </span>
                     <OpButton op="deleteDecision" input={{ decisionId: decision.id }} label="Borrar" confirm="¿Borrar?" kind="danger" />
                   </div>

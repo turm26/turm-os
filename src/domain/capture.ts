@@ -30,6 +30,14 @@ export const extractionSchema = z.object({
       }),
     )
     .describe("Tareas y decisiones concretas. Lista vacía si no hay ninguna"),
+  resolved: z
+    .array(
+      z.object({
+        key: z.string().describe("Clave de la tarea pendiente de la lista"),
+        quote: z.string().describe("Fragmento textual del mensaje nuevo que muestra que ya se hizo"),
+      }),
+    )
+    .describe("Tareas pendientes de la lista que el mensaje nuevo muestra como ya hechas. Lista vacía si no hay ninguna"),
 });
 export type ExtractionOutput = z.infer<typeof extractionSchema>;
 
@@ -64,6 +72,8 @@ export interface CaptureText {
   receivedOn?: string | null;
   /** Lo que ya se propuso en la misma conversación, para no repetirlo. */
   alreadyProposed?: string[];
+  /** Tareas de la misma conversación que todavía esperan revisión: este mail puede mostrar que ya se hicieron. */
+  open?: { id: string; title: string }[];
 }
 
 export const SOURCE_LABEL: Record<CaptureText["source"], string> = { manual: "Texto cargado en Turm OS", gmail: "Mail", meet: "Notas de una reunión de Google Meet", note: "Notas de una reunión presencial" };
@@ -103,6 +113,7 @@ export const SYSTEM_PROMPT = [
   "- En un mail escrito por alguien de Turm, lo que promete hacer es una tarea; lo que le pide al cliente en ese mismo mail ya está pedido y no lo es.",
   "- Si hay una parte marcada como mensajes anteriores, usala solo para entender el mensaje nuevo: no propongas nada que salga únicamente de ahí.",
   "- Si te paso una lista de lo ya propuesto en la conversación, no lo repitas ni con otras palabras.",
+  "- Si te paso tareas pendientes de la conversación, en resolved van solo las que el mensaje nuevo muestra como ya hechas o ya contestadas, con el fragmento textual que lo prueba. Prometer que se va a hacer no es haberlo hecho. Ante la duda, no la incluyas.",
   "- No inventes nada: cada propuesta debe salir del texto, y en quote copiás el fragmento textual que la justifica.",
   "- Saludos, firmas, publicidad y temas sin acción no generan propuestas. Si no hay nada concreto, devolvés una lista vacía.",
   "- No repitas la misma tarea con otras palabras.",
@@ -157,6 +168,7 @@ export function buildUserPrompt(context: ExtractionContext, capture: CaptureText
     capture.receivedOn ? `Fecha del mail: ${capture.receivedOn}` : null,
     capture.subject ? `Asunto o título: ${redactSecrets(capture.subject)}` : null,
     capture.alreadyProposed?.length ? `\nYa propuesto en esta conversación:\n${capture.alreadyProposed.map((title) => `- ${title}`).join("\n")}` : null,
+    capture.open?.length ? `\nTareas pendientes de esta conversación (clave: tarea):\n${capture.open.map((task, index) => `- T${index + 1}: ${task.title}`).join("\n")}` : null,
     "",
     "<texto>",
     body,
@@ -222,6 +234,30 @@ export function toProposals(output: ExtractionOutput, context: ExtractionContext
     if (proposals.length >= MAX_ITEMS_PER_CAPTURE) break;
   }
   return proposals;
+}
+
+/** Separa en el texto de un mail lo nuevo de lo citado (lo escribe captureBody). */
+export const EARLIER_MESSAGES = "[Mensajes anteriores de la conversación, solo como contexto]";
+
+/**
+ * Tareas pendientes que el mail nuevo muestra como hechas. La frase tiene que estar de verdad en
+ * lo nuevo del mail: si la IA la inventó o la sacó de un mensaje anterior, no se avisa nada.
+ */
+export function toResolved(output: ExtractionOutput, capture: CaptureText): { itemId: string; quote: string }[] {
+  const plain = (text: string) => text.toLowerCase().replace(/\s+/g, " ").trim();
+  const fresh = plain(redactSecrets(capture.body).split(EARLIER_MESSAGES)[0]!);
+  const found = new Map<string, string>();
+  for (const { key, quote } of output.resolved) {
+    const task = capture.open?.[Number(key.trim().match(/^T(\d+)$/i)?.[1] ?? 0) - 1];
+    if (task && !found.has(task.id) && plain(quote) && fresh.includes(plain(quote))) found.set(task.id, quote.trim().slice(0, 500));
+  }
+  return [...found].map(([itemId, quote]) => ({ itemId, quote }));
+}
+
+/** Nombre de quien escribió: «Flor <flor@acme.com>» da «Flor»; sin nombre, la dirección. */
+export function senderName(from: string | null): string {
+  const [, name, address] = from?.match(/^\s*"?(.*?)"?\s*<([^<>]+)>\s*$/) ?? [];
+  return name || address || from?.trim() || "";
 }
 
 /** Texto de la tarea para cargarla en el Tablero: título, detalle y de dónde salió. */

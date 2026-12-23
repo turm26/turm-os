@@ -97,6 +97,7 @@ describe("captura", () => {
 
     const { extractor, seen } = fakeExtractor(() => ({
       client_key: null,
+      resolved: [],
       items: [
         { kind: "task", title: "Subir anuncios de verano", detail: "Usar piezas nuevas", quote: "subí los anuncios", brand_key: "C1M2", service: "meta_ads", assignee_key: null, due_date: "2026-12-23" },
         { kind: "task", title: "Revisar keywords", detail: "", quote: "", brand_key: null, service: "google_ads", assignee_key: null, due_date: null },
@@ -151,7 +152,7 @@ describe("captura", () => {
     const acme = must(await ops.createClient(db, actor, { name: "Acme" })).clientId;
     const acmeBrand = must(await ops.createBrand(db, actor, { clientId: acme, name: "Acme" })).brandId;
     const captureId = must(await ops.createCapture(db, actor, { subject: "Notas", body: "Notas de la reunión de hoy con el cliente" })).captureId;
-    const { extractor } = fakeExtractor(() => ({ client_key: "C2", items: [{ kind: "task", title: "Mandar reporte", detail: "", quote: "", brand_key: null, service: null, assignee_key: null, due_date: null }] }));
+    const { extractor } = fakeExtractor(() => ({ client_key: "C2", resolved: [], items: [{ kind: "task", title: "Mandar reporte", detail: "", quote: "", brand_key: null, service: null, assignee_key: null, due_date: null }] }));
     await processPendingCaptures(extractor, db);
     const [item] = await db.select().from(t.captureItems).where(eq(t.captureItems.captureId, captureId));
     expect(item!.clientId).not.toBe(acme);
@@ -178,16 +179,48 @@ describe("captura", () => {
     expect(capture).toMatchObject({ state: "failed", attempts: MAX_CAPTURE_ATTEMPTS, error: "Sin conexión" });
 
     must(await ops.retryCapture(db, actor, { captureId }));
-    const { extractor } = fakeExtractor(() => ({ client_key: null, items: [] }));
+    const { extractor } = fakeExtractor(() => ({ client_key: null, resolved: [], items: [] }));
     await processPendingCaptures(extractor, db);
     const [done] = await db.select().from(t.captures).where(eq(t.captures.id, captureId));
     expect(done).toMatchObject({ state: "done", inputTokens: 1000, outputTokens: 200 });
   });
 
+  it("«ya está hecha» y «no sirve» se distinguen y se recuperan; lo aprobado, no", async () => {
+    const { db, memberActor: actor } = world;
+    const { agus, clientId, hogar } = await setup();
+    const captureId = must(await ops.createCapture(db, actor, { body: "Notas de la reunión de hoy con el cliente", clientId })).captureId;
+    const item = (kind: "task" | "decision", title: string) => ({ kind, title, detail: "", quote: "", brand_key: "C1M2", service: "meta_ads", assignee_key: null, due_date: null });
+    const { extractor } = fakeExtractor(() => ({ client_key: null, resolved: [], items: [item("task", "Una"), item("task", "Dos"), item("task", "Tres"), item("decision", "Cuatro")] }));
+    await processPendingCaptures(extractor, db);
+    const items = (await captureInbox(db, world.ownerActor)).groups[0]!.items;
+    const id = (title: string) => items.find((row) => row.title === title)!.id;
+    expect(items[0]).toMatchObject({ brandId: hogar, assigneeId: agus });
+
+    must(await ops.markDone(db, actor, { itemId: id("Una") }));
+    must(await ops.discardItems(db, actor, { itemIds: [id("Dos")] }));
+    expect(await ops.markDone(db, actor, { itemId: id("Cuatro") })).toEqual({ ok: false, message: "Solo una tarea puede estar hecha" });
+    const reviewed = (await captureInbox(db, world.ownerActor)).reviewed;
+    expect(reviewed.map((row) => [row.title, row.state]).sort()).toEqual([["Dos", "discarded"], ["Una", "done"]]);
+    expect(reviewed[0]!.capture.id).toBe(captureId);
+    expect((await tasksForTablero(db)).pending).toHaveLength(0);
+
+    must(await ops.restoreItem(db, actor, { itemId: id("Una") }));
+    must(await ops.restoreItem(db, actor, { itemId: id("Dos") }));
+
+    // Varias juntas: si una no se puede, no se aprueba ninguna.
+    must(await ops.updateItem(db, actor, { itemId: id("Tres"), assigneeId: null }));
+    expect((await ops.approveItems(db, actor, { itemIds: [id("Una"), id("Tres")] })).ok).toBe(false);
+    expect((await dashboard(db, world.ownerActor)).proposed).toBe(4);
+    must(await ops.approveItems(db, actor, { itemIds: [id("Una"), id("Cuatro")] }));
+    expect((await tasksForTablero(db)).pending.map((task) => task.title)).toEqual(["Una"]);
+    expect((await clientDetail(db, clientId))!.decisions.map((row) => row.title)).toEqual(["Cuatro"]);
+    expect(await ops.restoreItem(db, actor, { itemId: id("Una") })).toMatchObject({ ok: false });
+  });
+
   it("descartar una captura descarta sus propuestas pendientes", async () => {
     const { db, memberActor: actor } = world;
     const captureId = must(await ops.createCapture(db, actor, { body: "Otro texto cualquiera para la captura" })).captureId;
-    const { extractor } = fakeExtractor(() => ({ client_key: null, items: [{ kind: "decision", title: "Algo", detail: "", quote: "", brand_key: null, service: null, assignee_key: null, due_date: null }] }));
+    const { extractor } = fakeExtractor(() => ({ client_key: null, resolved: [], items: [{ kind: "decision", title: "Algo", detail: "", quote: "", brand_key: null, service: null, assignee_key: null, due_date: null }] }));
     await processPendingCaptures(extractor, db);
     must(await ops.discardCapture(db, actor, { captureId }));
     expect((await captureInbox(db, world.ownerActor)).groups).toHaveLength(0);

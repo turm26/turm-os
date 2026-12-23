@@ -14,7 +14,7 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
   const links = [
     { href: "/", label: "Inicio" },
     { href: "/reuniones", label: "Reuniones" },
-    { href: "/captura", label: "Captura", count: stats.proposed },
+    { href: "/captura", label: "Para revisar", count: stats.proposed },
     { href: "/tablero", label: "Para el Tablero", count: stats.toLoad },
     { href: "/diagnosticos", label: "Diagnósticos" },
     { href: "/clientes", label: "Clientes", sep: true },

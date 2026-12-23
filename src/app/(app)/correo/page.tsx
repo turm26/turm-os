@@ -30,7 +30,7 @@ export default async function MailPage({ searchParams }: { searchParams: Promise
         <div>
           <h1>Correo</h1>
           <p>
-            Cada {SYNC_MINUTES} minutos se buscan mails de tus clientes y notas de reuniones de Meet. La IA propone tareas y decisiones, y las aprobás en <Link href="/captura">Captura</Link>.
+            Cada {SYNC_MINUTES} minutos se buscan mails de tus clientes y notas de reuniones de Meet. La IA propone tareas y decisiones, y las aprobás en <Link href="/captura">Para revisar</Link>.
           </p>
         </div>
         {ready && (

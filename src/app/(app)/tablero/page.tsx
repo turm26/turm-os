@@ -29,7 +29,7 @@ export default async function ForTableroPage() {
           <h1>Para el Tablero</h1>
           <p>
             {connected
-              ? "Las tareas que aprobás en Captura se crean solas en el proyecto del cliente. Acá quedan solo las que están en camino o necesitan que corrijas algo."
+              ? "Las tareas que aprobás en «Para revisar» se crean solas en el proyecto del cliente. Acá quedan solo las que están en camino o necesitan que corrijas algo."
               : "Tareas aprobadas, agrupadas por responsable. Por ahora se pasan a mano: copiás la tarea, la cargás en el proyecto del Tablero y la marcás como cargada."}
           </p>
         </div>

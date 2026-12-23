@@ -14,7 +14,7 @@ export default async function ServicesPage() {
       <div className="head">
         <div>
           <h1>Servicios</h1>
-          <p>Los servicios que Turm ofrece. Aparecen en cada marca para asignar responsables y la IA de la Captura los usa para clasificar las tareas. Un servicio desactivado no se borra: conserva sus responsables y sus tareas, pero no se puede elegir de nuevo.</p>
+          <p>Los servicios que Turm ofrece. Aparecen en cada marca para asignar responsables y la IA los usa para clasificar las tareas. Un servicio desactivado no se borra: conserva sus responsables y sus tareas, pero no se puede elegir de nuevo.</p>
         </div>
       </div>
       <div className="stack">

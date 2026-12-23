@@ -24,12 +24,12 @@ const connect = (email: string) => connectMailbox(world.db, world.ownerActor, { 
 const dueNow = () => world.db.update(t.mailAccounts).set({ nextSyncAt: new Date(0) });
 const addClient = async (name: string, domains: string) => must(await ops.createClient(world.db, world.ownerActor, { name, domains })).clientId;
 
-const nothing: Extractor = async () => ({ output: { client_key: null, items: [] }, model: "x", inputTokens: 1, outputTokens: 1 });
+const nothing: Extractor = async () => ({ output: { client_key: null, resolved: [], items: [] }, model: "x", inputTokens: 1, outputTokens: 1 });
 const oneTask =
   (title: string, seen: CaptureText[] = []): Extractor =>
   async (_context, capture) => {
     seen.push(capture);
-    return { output: { client_key: null, items: [{ kind: "task", title, detail: "", quote: "", brand_key: null, service: null, assignee_key: null, due_date: null }] }, model: "x", inputTokens: 1, outputTokens: 1 };
+    return { output: { client_key: null, resolved: [], items: [{ kind: "task", title, detail: "", quote: "", brand_key: null, service: null, assignee_key: null, due_date: null }] }, model: "x", inputTokens: 1, outputTokens: 1 };
   };
 
 describe("dos casillas de la misma persona", () => {
@@ -140,6 +140,41 @@ describe("del mail a la bandeja", () => {
     expect(seen[0]!.body).toMatch(/^Para: ana@acme.com\n\nMañana las subo\n\n\[Mensajes anteriores/);
   });
 
+  it("avisa que una tarea pendiente parece resuelta, sin sacarla de la bandeja", async () => {
+    const { db, ownerActor } = world;
+    await addClient("Acme", "acme.com");
+    const mails: FakeMail[] = [{ id: "a1", from: "ana@acme.com", to: LUCAS, subject: "Informe", text: "¿Nos pasan el acceso?", messageId: "<1@a>", at: Date.now() + 1000 }];
+    fakeGoogle({ [LUCAS]: mails });
+    must(await connect(LUCAS));
+    await syncDueMailboxes(db);
+    await processPendingCaptures(oneTask("Dar acceso al informe"), db);
+
+    // Un mail más viejo que se procesa tarde no resuelve nada; el posterior, sí.
+    const seen: CaptureText[] = [];
+    const answers =
+      (quote: string): Extractor =>
+      async (_context, capture) => {
+        seen.push(capture);
+        return { output: { client_key: null, items: [], resolved: [{ key: "T1", quote }] }, model: "x", inputTokens: 1, outputTokens: 1 };
+      };
+    mails.push({ id: "a0", from: "ana@acme.com", to: LUCAS, subject: "Informe", text: "Ya está listo", messageId: "<0@a>", references: "<1@a>", at: Date.now() });
+    await dueNow();
+    await syncDueMailboxes(db);
+    await processPendingCaptures(answers("Ya está listo"), db);
+    expect(seen[0]!.open).toEqual([]);
+
+    mails.push({ id: "a2", from: `Agustín <${INFO}>`, to: `ana@acme.com, ${LUCAS}`, subject: "Re: Informe", text: "Listo, ya tenés el acceso", messageId: "<2@t>", references: "<1@a>", at: Date.now() + 2000 });
+    await dueNow();
+    await syncDueMailboxes(db);
+    await processPendingCaptures(answers("Listo, ya tenés el acceso"), db);
+    expect(seen[1]!.open!.map((task) => task.title)).toEqual(["Dar acceso al informe"]);
+    const item = (await captureInbox(db, ownerActor)).groups[0]!.items[0]!;
+    expect(item).toMatchObject({ state: "proposed", resolvedQuote: "Listo, ya tenés el acceso", resolved: { fromAddress: `Agustín <${INFO}>` } });
+
+    must(await ops.keepItem(db, ownerActor, { itemId: item.id }));
+    expect((await captureInbox(db, ownerActor)).groups[0]!.items[0]!.resolvedQuote).toBeNull();
+  });
+
   it("si no hay nada para proponer no conserva el contenido", async () => {
     const { db } = world;
     await addClient("Acme", "acme.com");
@@ -164,8 +199,12 @@ describe("del mail a la bandeja", () => {
     expect(await ops.updateItem(db, memberActor, { itemId: item!.id, title: "x" })).toMatchObject({ ok: false });
     expect(must(await ops.discardItems(db, memberActor, { itemIds: [item!.id] }))).toEqual({ discarded: 0 });
     expect(await ops.discardCapture(db, memberActor, { captureId: item!.captureId })).toMatchObject({ ok: false });
+    expect(await ops.markDone(db, memberActor, { itemId: item!.id })).toMatchObject({ ok: false });
+    expect(await ops.approveItems(db, memberActor, { itemIds: [item!.id] })).toMatchObject({ ok: false });
     expect((await captureInbox(db, ownerActor)).groups).toHaveLength(1);
     expect(must(await ops.discardItems(db, ownerActor, { itemIds: [item!.id] }))).toEqual({ discarded: 1 });
+    expect((await captureInbox(db, memberActor)).reviewed).toHaveLength(0);
+    expect(await ops.restoreItem(db, memberActor, { itemId: item!.id })).toMatchObject({ ok: false });
     expect(await db.select({ n: sql`1` }).from(t.captureItems).where(eq(t.captureItems.state, "proposed"))).toHaveLength(0);
   });
 });

@@ -254,6 +254,20 @@ export function taskForTablero(task: {
     .trim();
 }
 
+/** Descripción de la tarea que se crea en el Tablero: el detalle, la frase de origen y de dónde salió. */
+export function tableroDescription(task: { detail: string; quote: string; source: CaptureText["source"]; subject: string; approvedBy: string }): string {
+  return [
+    task.detail,
+    task.quote ? `> ${task.quote.replace(/\n+/g, " ")}` : "",
+    `Origen: ${SOURCE_LABEL[task.source]}${task.subject ? `: ${task.subject}` : ""}. Aprobada en Turm OS por ${task.approvedBy}.`,
+  ]
+    .filter(Boolean)
+    .join("\n\n");
+}
+
+/** Con las esperas de retryDelayMs son unas 3 horas insistiendo si el Tablero no responde. */
+export const MAX_TABLERO_ATTEMPTS = 10;
+
 /** Espera antes del siguiente intento: 1, 4, 9, 16 minutos. */
 export const retryDelayMs = (attempts: number) => Math.min(attempts, MAX_CAPTURE_ATTEMPTS) ** 2 * 60_000;
 

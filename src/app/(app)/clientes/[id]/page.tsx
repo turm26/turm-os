@@ -156,7 +156,13 @@ export default async function ClientPage({ params }: { params: Promise<{ id: str
                     <td>{task.brandName}</td>
                     <td>{task.assigneeName}</td>
                     <td>{formatDate(task.dueDate)}</td>
-                    <td>{task.loadedAt ? <span className="pill">En el Tablero</span> : <span className="pill amber">Falta pasarla</span>}</td>
+                    <td>
+                      {task.loadedAt ? (
+                        <span className="pill">{task.tableroUrl ? <a href={task.tableroUrl} target="_blank" rel="noreferrer">{task.tableroTask}</a> : "En el Tablero"}</span>
+                      ) : (
+                        <span className="pill amber">{task.tableroState === "queued" ? "Enviando" : "Falta pasarla"}</span>
+                      )}
+                    </td>
                   </tr>
                 ))}
               </tbody>

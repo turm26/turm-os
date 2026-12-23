@@ -70,7 +70,7 @@ export async function clientDetail(db: Db, clientId: string) {
       .orderBy(desc(t.decisions.decidedOn), desc(t.decisions.createdAt))
       .limit(100),
     db
-      .select({ id: t.captureItems.id, title: t.captureItems.title, dueDate: t.captureItems.dueDate, loadedAt: t.captureItems.loadedAt, reviewedAt: t.captureItems.reviewedAt, brandName: t.brands.name, assigneeName: t.team.name })
+      .select({ id: t.captureItems.id, title: t.captureItems.title, dueDate: t.captureItems.dueDate, loadedAt: t.captureItems.loadedAt, reviewedAt: t.captureItems.reviewedAt, brandName: t.brands.name, assigneeName: t.team.name, tableroState: t.captureItems.tableroState, tableroTask: t.captureItems.tableroTask, tableroUrl: t.captureItems.tableroUrl })
       .from(t.captureItems)
       .leftJoin(t.brands, eq(t.captureItems.brandId, t.brands.id))
       .leftJoin(t.team, eq(t.captureItems.assigneeId, t.team.id))
@@ -148,6 +148,8 @@ export async function tasksForTablero(db: Db) {
       source: t.captures.source,
       subject: t.captures.subject,
       loadedBy: loader.name,
+      tableroState: t.captureItems.tableroState,
+      tableroError: t.captureItems.tableroError,
     })
     .from(t.captureItems)
     .innerJoin(t.captures, eq(t.captureItems.captureId, t.captures.id))
@@ -160,7 +162,7 @@ export async function tasksForTablero(db: Db) {
   const [pending, loaded] = await Promise.all([
     base.where(and(approvedTask, isNull(t.captureItems.loadedAt))).orderBy(asc(t.team.name), asc(t.captureItems.dueDate), asc(t.captureItems.reviewedAt)),
     db
-      .select({ id: t.captureItems.id, title: t.captureItems.title, loadedAt: t.captureItems.loadedAt, brandName: t.brands.name, assigneeName: t.team.name })
+      .select({ id: t.captureItems.id, title: t.captureItems.title, loadedAt: t.captureItems.loadedAt, brandName: t.brands.name, assigneeName: t.team.name, tableroTask: t.captureItems.tableroTask, tableroUrl: t.captureItems.tableroUrl })
       .from(t.captureItems)
       .leftJoin(t.brands, eq(t.captureItems.brandId, t.brands.id))
       .leftJoin(t.team, eq(t.captureItems.assigneeId, t.team.id))

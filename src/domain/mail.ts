@@ -1,3 +1,4 @@
+import { EARLIER_MESSAGES } from "./capture";
 import { domainOf, parseDomains } from "./text";
 
 /** Lógica pura del correo: qué mails interesan, de qué cliente son y qué texto tienen. */
@@ -210,7 +211,7 @@ export function captureBody(message: GmailMessage, subject: string, recipients: 
   return [
     recipients ? `Para: ${recipients.slice(0, 500)}\n` : null,
     fresh,
-    quoted ? `\n[Mensajes anteriores de la conversación, solo como contexto]\n${quoted.slice(0, MAX_CONTEXT_CHARS)}` : null,
+    quoted ? `\n${EARLIER_MESSAGES}\n${quoted.slice(0, MAX_CONTEXT_CHARS)}` : null,
   ]
     .filter((part) => part !== null)
     .join("\n");

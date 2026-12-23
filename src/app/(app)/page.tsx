@@ -16,7 +16,7 @@ export default async function Home() {
           <h1>Inicio</h1>
           <p>Lo que está esperando tu revisión y lo que falta pasar al Tablero.</p>
         </div>
-        <Link className="button" href="/captura">
+        <Link className="button" href="/captura?pegar=1">
           Cargar notas o un mail
         </Link>
       </div>
@@ -45,7 +45,7 @@ export default async function Home() {
       <section>
         <h2>Últimas decisiones de clientes</h2>
         {stats.recentDecisions.length === 0 ? (
-          <div className="empty">Todavía no hay decisiones registradas. Aparecen cuando aprobás una en Captura o la cargás en la ficha del cliente.</div>
+          <div className="empty">Todavía no hay decisiones registradas. Aparecen cuando guardás una desde «Para revisar» o la cargás en la ficha del cliente.</div>
         ) : (
           <div className="scroll">
             <table>

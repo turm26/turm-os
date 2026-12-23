@@ -204,13 +204,13 @@ export function NoteEditor({ note, brands, processed }: { note: Note; brands: { 
             disabled={processing}
             onClick={async () => {
               if (!(await flush())) return;
-              const value = await call("processNote", { noteId: note.id }, "Listo: la IA está leyendo la nota. Las propuestas aparecen en Captura.");
+              const value = await call("processNote", { noteId: note.id }, "Listo: la IA está leyendo la nota. Lo que encuentre aparece en «Para revisar».");
               if (value) router.refresh();
             }}
           >
             {processed ? "Procesar de nuevo" : "Procesar con IA"}
           </button>
-          {processed && <Link href="/captura">Ver en Captura</Link>}
+          {processed && <Link href="/captura">Ver en «Para revisar»</Link>}
         </div>
         <OpButton op="deleteNote" input={{ noteId: note.id }} label="Borrar nota" confirm="¿Borrar la nota?" kind="danger" />
       </div>

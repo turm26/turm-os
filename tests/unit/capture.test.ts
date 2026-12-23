@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildUserPrompt, redactSecrets, taskForTablero, toProposals, type ExtractionContext, type ExtractionOutput } from "@/domain/capture";
+import { EARLIER_MESSAGES, buildUserPrompt, redactSecrets, senderName, taskForTablero, toProposals, toResolved, type ExtractionContext, type ExtractionOutput } from "@/domain/capture";
 
 const context: ExtractionContext = {
   today: "2026-12-19",
@@ -40,30 +40,30 @@ const item = (over: Partial<ExtractionOutput["items"][number]> = {}): Extraction
 
 describe("propuestas", () => {
   it("con una sola marca la usa, y sugiere el responsable del servicio", () => {
-    const [proposal] = toProposals({ client_key: "C1", items: [item({ service: "meta_ads" })] }, context);
+    const [proposal] = toProposals({ client_key: "C1", resolved: [], items: [item({ service: "meta_ads" })] }, context);
     expect(proposal).toMatchObject({ clientId: "c-acme", brandId: "b-acme", assigneeId: "t-agus" });
   });
 
   it("respeta el responsable que nombra el texto", () => {
-    const [proposal] = toProposals({ client_key: "c1", items: [item({ service: "meta_ads", assignee_key: "p2" })] }, context);
+    const [proposal] = toProposals({ client_key: "c1", resolved: [], items: [item({ service: "meta_ads", assignee_key: "p2" })] }, context);
     expect(proposal!.assigneeId).toBe("t-agos");
   });
 
   it("con varias marcas usa la que dice la IA, solo si es de ese cliente", () => {
-    const [ok, wrong] = toProposals({ client_key: "C2", items: [item({ brand_key: "C2M2", service: "google_ads" }), item({ title: "Otra", brand_key: "C1M1" })] }, context);
+    const [ok, wrong] = toProposals({ client_key: "C2", resolved: [], items: [item({ brand_key: "C2M2", service: "google_ads" }), item({ title: "Otra", brand_key: "C1M1" })] }, context);
     expect(ok).toMatchObject({ clientId: "c-grupo", brandId: "b-sur2", assigneeId: "t-agus" });
     expect(wrong).toMatchObject({ clientId: "c-grupo", brandId: null, assigneeId: null });
   });
 
   it("la marca de una nota se usa cuando la IA no nombra otra del mismo cliente", () => {
     const fixed = { ...context, fixedClientId: "c-grupo", fixedBrandId: "b-sur1" };
-    const [own, named] = toProposals({ client_key: null, items: [item(), item({ title: "Otra", brand_key: "C2M2" })] }, fixed);
+    const [own, named] = toProposals({ client_key: null, resolved: [], items: [item(), item({ title: "Otra", brand_key: "C2M2" })] }, fixed);
     expect(own!.brandId).toBe("b-sur1");
     expect(named!.brandId).toBe("b-sur2");
   });
 
   it("el cliente reconocido por dominio manda sobre lo que diga la IA", () => {
-    const [proposal] = toProposals({ client_key: "C2", items: [item()] }, { ...context, fixedClientId: "c-acme" });
+    const [proposal] = toProposals({ client_key: "C2", resolved: [], items: [item()] }, { ...context, fixedClientId: "c-acme" });
     expect(proposal).toMatchObject({ clientId: "c-acme", brandId: "b-acme" });
   });
 
@@ -71,6 +71,7 @@ describe("propuestas", () => {
     const proposals = toProposals(
       {
         client_key: "C9",
+        resolved: [],
         items: [item({ due_date: "2026-02-30", assignee_key: "P9" }), item({ title: "  ajustar presupuesto " }), item({ title: "  " }), item({ kind: "decision", title: "Pausar Google", assignee_key: "P1" })],
       },
       context,
@@ -92,5 +93,24 @@ describe("propuestas", () => {
   it("arma el texto para cargar en el Tablero", () => {
     const text = taskForTablero({ title: "Subir piezas", detail: "Para la campaña de enero", quote: "subí\nlas piezas", brandName: "Acme", tableroKey: "ACME", assigneeName: "Valentina", dueDate: "2026-12-23", source: "meet", subject: "Reunión" });
     expect(text).toBe("Subir piezas\n\nProyecto: ACME\nResponsable: Valentina\nVence: 23/12/2026\n\nPara la campaña de enero\n> subí las piezas\nOrigen: Notas de una reunión de Google Meet: Reunión");
+  });
+});
+
+describe("lo que un mail posterior ya resolvió", () => {
+  const capture = { source: "gmail" as const, subject: "Re: Informe", body: `Listo,  ya tenés\nel acceso.\n\n${EARLIER_MESSAGES}\n¿Nos pasan el acceso?`, open: [{ id: "a", title: "Dar acceso" }, { id: "b", title: "Mandar piezas" }] };
+  const resolve = (key: string, quote: string) => toResolved({ client_key: null, items: [], resolved: [{ key, quote }] }, capture);
+
+  it("acepta la frase aunque cambien espacios o mayúsculas, y solo claves de la lista", () => {
+    expect(resolve("t1", "listo, ya tenés el acceso")).toEqual([{ itemId: "a", quote: "listo, ya tenés el acceso" }]);
+    expect(resolve("T9", "listo, ya tenés el acceso")).toEqual([]);
+    expect(resolve("Dar acceso", "listo, ya tenés el acceso")).toEqual([]);
+  });
+
+  it("no avisa si la frase es inventada, vacía o de un mensaje anterior", () => {
+    for (const quote of ["Ya te lo mandé", " ", "¿Nos pasan el acceso?"]) expect(resolve("T1", quote)).toEqual([]);
+  });
+
+  it("saca el nombre de quien escribió", () => {
+    expect(['"Flor Paz" <flor@acme.com>', "flor@acme.com", "<flor@acme.com>", null].map(senderName)).toEqual(["Flor Paz", "flor@acme.com", "flor@acme.com", ""]);
   });
 });

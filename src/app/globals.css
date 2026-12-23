@@ -119,9 +119,39 @@ button.ghost, .button.ghost { background: transparent; color: var(--primary); }
 button.danger { background: transparent; border-color: #e3a196; color: #a8321f; }
 button:disabled { opacity: 0.55; cursor: progress; }
 
-/* Propuestas */
+/* Para revisar: cada mail o reunión encabeza lo que salió de él */
+.source { background: var(--sheet); border: 1px solid var(--rule); border-radius: var(--radius); overflow: hidden; margin-bottom: 18px; }
+.source + .source { margin-top: 0; }
+.source > header { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; padding: 14px 18px; background: #e9f0f4; }
+.source > header > div { flex: 1 1 240px; }
+.source > header h2 { font-size: 17px; }
+.source > header p { margin: 3px 0 0; color: var(--soft); font-size: 14px; overflow-wrap: anywhere; }
+.source > header svg { flex: none; width: 36px; height: 36px; padding: 7px; border-radius: 9px; background: var(--rail); fill: none; stroke: #fff; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.review-item { padding: 18px; border-top: 1px solid var(--rule); }
+.review-item h3 { font-size: 18px; margin-bottom: 6px; overflow-wrap: anywhere; }
+.review-item p { margin: 0 0 8px; }
+.review-item .kind { font-size: 14px; font-weight: 600; color: var(--primary); margin-bottom: 4px; }
+.review-item .kind.agreed { color: var(--decision); }
+.said { color: var(--soft); font-size: 14px; }
+.hint { background: var(--primary-soft); border-radius: 8px; padding: 10px 12px; }
+.review-item .hint { margin-bottom: 12px; }
+.assign, .sentence { display: flex; flex-wrap: wrap; gap: 6px 8px; align-items: center; margin-bottom: 10px; }
+.assign button { background: #fff; color: var(--ink); border-color: var(--field); font-weight: 600; }
+.assign button[aria-pressed="true"] { background: var(--rail); border-color: var(--rail); color: #fff; }
+.assign.missing button, .sentence .missing, button.missing { background: var(--amber-soft); border-color: var(--rail-accent); color: #6b4700; }
+.sentence label { display: inline; font-size: 15px; font-weight: 400; color: var(--ink); }
+.sentence select, .sentence input { width: auto; max-width: 100%; font-weight: 700; }
+.review-item .editing { background: var(--bg); border-radius: 8px; padding: 14px; margin-bottom: 12px; }
+button.plain { background: transparent; border-color: transparent; color: var(--soft); font-weight: 600; padding-inline: 10px; }
+button.plain:hover { color: var(--ink); text-decoration: underline; }
+button.switch { margin-left: auto; background: transparent; border-color: transparent; color: var(--primary); font-weight: 600; text-decoration: underline; padding-inline: 0; text-align: left; }
+.reviewed { padding: 10px 18px; border-top: 1px solid var(--rule); color: var(--soft); overflow-wrap: anywhere; }
+.reviewed > .faint { display: block; }
+section:not(.source) > .reviewed { padding-inline: 0; }
+@media (max-width: 600px) { button.switch { margin-left: 0; } }
+
+/* Hallazgos propuestos por la IA en los diagnósticos */
 .proposal { border-left: 4px solid var(--primary); }
-.proposal.decision { border-left-color: var(--decision); }
 .proposal .title { font-weight: 700; font-size: 16px; border-color: transparent; padding-left: 0; }
 .proposal .title:hover { border-color: var(--field); padding-left: 10px; }
 

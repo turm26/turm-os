@@ -6,7 +6,7 @@ import { MAX_CAPTURE_ATTEMPTS, MAX_CAPTURE_CHARS, MAX_TABLERO_ATTEMPTS, retryDel
 import { parseDomains, todayInZone } from "@/domain/text";
 import { generateTemporaryPassword, hashPassword, normalizeEmail } from "./auth";
 import { tableroReady } from "./tablero-api";
-import { UserError, optionalDate, optionalText, optionalUuid, perform, requiredText, uuidSchema, type Actor } from "./core";
+import { UserError, optionalDate, optionalText, optionalUuid, perform, requiredText, uuidSchema, type Actor, type Log } from "./core";
 
 /**
  * Todas las escrituras de Turm OS. Cada una valida su entrada, revisa permisos y deja
@@ -371,7 +371,7 @@ export const retryCapture = (db: Db, actor: Actor, input: unknown) =>
 export const recordExtraction = (
   db: Db,
   input:
-    | { captureId: string; ok: true; proposals: Proposal[]; clientId: string | null; model: string; inputTokens: number; outputTokens: number }
+    | { captureId: string; ok: true; proposals: Proposal[]; resolved: { itemId: string; quote: string }[]; clientId: string | null; model: string; inputTokens: number; outputTokens: number }
     | { captureId: string; ok: false; error: string },
 ) =>
   perform(db, null, { systemOnly: true, input, schema: z.object({ captureId: uuidSchema }).loose() }, async (tx, _data, log) => {
@@ -414,6 +414,13 @@ export const recordExtraction = (
           };
         }),
       );
+    }
+    // Es solo un aviso: la propuesta sigue pendiente hasta que alguien la revise.
+    for (const { itemId, quote } of input.resolved) {
+      await tx
+        .update(t.captureItems)
+        .set({ resolvedQuote: quote, resolvedInId: capture.id })
+        .where(and(eq(t.captureItems.id, itemId), eq(t.captureItems.state, "proposed"), eq(t.captureItems.kind, "task")));
     }
     const clientId = capture.clientId ?? (input.clientId && clientIds.has(input.clientId) ? input.clientId : null);
     await tx
@@ -487,43 +494,85 @@ export const updateItem = (db: Db, actor: Actor, input: unknown) =>
     },
   );
 
+async function approve(tx: Tx, actor: Actor, itemId: string, log: Log) {
+  const item = await proposedItem(tx, actor, itemId);
+  if (!item.clientId) throw new UserError("Elegí el cliente antes de aprobar");
+  const name = await clientName(tx, item.clientId);
+  const reviewed = { state: "approved" as const, reviewedById: actor.id, reviewedAt: new Date() };
+
+  if (item.kind === "decision") {
+    if (item.brandId) await brandOfClient(tx, item.brandId, item.clientId);
+    const [capture] = await tx.select({ createdAt: t.captures.createdAt, receivedAt: t.captures.receivedAt }).from(t.captures).where(eq(t.captures.id, item.captureId));
+    await tx.insert(t.decisions).values({
+      clientId: item.clientId,
+      brandId: item.brandId,
+      title: item.title,
+      detail: item.detail,
+      decidedOn: todayInZone(undefined, capture?.receivedAt ?? capture?.createdAt ?? new Date()),
+      captureItemId: item.id,
+      createdById: actor.id,
+    });
+    await tx.update(t.captureItems).set(reviewed).where(eq(t.captureItems.id, item.id));
+    await log("item.approve", `${actor.name} aprobó una decisión de ${name}: ${item.title}`, item.clientId);
+    return { kind: "decision" as const };
+  }
+
+  if (!item.brandId) throw new UserError("Elegí la marca: es el proyecto del Tablero donde va la tarea");
+  const brand = await brandOfClient(tx, item.brandId, item.clientId);
+  if (!item.assigneeId) throw new UserError("Elegí quién se hace cargo de la tarea");
+  const person = await activeTeamMember(tx, item.assigneeId);
+  // Sin la conexión queda para pasarla a mano. Si falta un dato para enviarla, se avisa ya mismo.
+  const connected = tableroReady();
+  const problem = connected ? missingForTablero(brand, person) : null;
+  await tx
+    .update(t.captureItems)
+    .set({ ...reviewed, ...(connected ? { tableroState: problem ? ("failed" as const) : ("queued" as const), tableroError: problem, tableroNextAt: new Date() } : {}) })
+    .where(eq(t.captureItems.id, item.id));
+  await log("item.approve", `${actor.name} aprobó una tarea para ${person.name} en ${brand.name}: ${item.title}`, item.clientId);
+  return { kind: "task" as const, tablero: !connected ? ("manual" as const) : problem ? ("failed" as const) : ("queued" as const), problem };
+}
+
 export const approveItem = (db: Db, actor: Actor, input: unknown) =>
+  perform(db, actor, { input, schema: z.object({ itemId: uuidSchema }) }, (tx, data, log) => approve(tx, actor, data.itemId, log));
+
+/** Aprueba varias de una vez: o todas o ninguna. */
+export const approveItems = (db: Db, actor: Actor, input: unknown) =>
+  perform(db, actor, { input, schema: z.object({ itemIds: z.array(uuidSchema).min(1).max(100) }) }, async (tx, data, log) => {
+    const problems: string[] = [];
+    for (const itemId of new Set(data.itemIds)) {
+      const result = await approve(tx, actor, itemId, log);
+      if (result.kind === "task" && result.problem) problems.push(result.problem);
+    }
+    return { problems };
+  });
+
+/** «Ya está hecha»: no crea nada y no cuenta como una propuesta equivocada. */
+export const markDone = (db: Db, actor: Actor, input: unknown) =>
   perform(db, actor, { input, schema: z.object({ itemId: uuidSchema }) }, async (tx, data, log) => {
     const item = await proposedItem(tx, actor, data.itemId);
-    if (!item.clientId) throw new UserError("Elegí el cliente antes de aprobar");
-    const name = await clientName(tx, item.clientId);
-    const reviewed = { state: "approved" as const, reviewedById: actor.id, reviewedAt: new Date() };
+    if (item.kind !== "task") throw new UserError("Solo una tarea puede estar hecha");
+    await tx.update(t.captureItems).set({ state: "done", reviewedById: actor.id, reviewedAt: new Date() }).where(eq(t.captureItems.id, item.id));
+    await log("item.done", `${actor.name} marcó como ya hecha «${item.title}»`, item.clientId);
+    return null;
+  });
 
-    if (item.kind === "decision") {
-      if (item.brandId) await brandOfClient(tx, item.brandId, item.clientId);
-      const [capture] = await tx.select({ createdAt: t.captures.createdAt, receivedAt: t.captures.receivedAt }).from(t.captures).where(eq(t.captures.id, item.captureId));
-      await tx.insert(t.decisions).values({
-        clientId: item.clientId,
-        brandId: item.brandId,
-        title: item.title,
-        detail: item.detail,
-        decidedOn: todayInZone(undefined, capture?.receivedAt ?? capture?.createdAt ?? new Date()),
-        captureItemId: item.id,
-        createdById: actor.id,
-      });
-      await tx.update(t.captureItems).set(reviewed).where(eq(t.captureItems.id, item.id));
-      await log("item.approve", `${actor.name} aprobó una decisión de ${name}: ${item.title}`, item.clientId);
-      return { kind: "decision" as const };
-    }
+/** «Todavía falta»: saca el aviso de que parecía resuelta. */
+export const keepItem = (db: Db, actor: Actor, input: unknown) =>
+  perform(db, actor, { input, schema: z.object({ itemId: uuidSchema }) }, async (tx, data) => {
+    const item = await proposedItem(tx, actor, data.itemId);
+    await tx.update(t.captureItems).set({ resolvedQuote: null, resolvedInId: null }).where(eq(t.captureItems.id, item.id));
+    return null;
+  });
 
-    if (!item.brandId) throw new UserError("Elegí la marca: es el proyecto del Tablero donde va la tarea");
-    const brand = await brandOfClient(tx, item.brandId, item.clientId);
-    if (!item.assigneeId) throw new UserError("Elegí quién se hace cargo de la tarea");
-    const person = await activeTeamMember(tx, item.assigneeId);
-    // Sin la conexión queda para pasarla a mano. Si falta un dato para enviarla, se avisa ya mismo.
-    const connected = tableroReady();
-    const problem = connected ? missingForTablero(brand, person) : null;
-    await tx
-      .update(t.captureItems)
-      .set({ ...reviewed, ...(connected ? { tableroState: problem ? ("failed" as const) : ("queued" as const), tableroError: problem, tableroNextAt: new Date() } : {}) })
-      .where(eq(t.captureItems.id, item.id));
-    await log("item.approve", `${actor.name} aprobó una tarea para ${person.name} en ${brand.name}: ${item.title}`, item.clientId);
-    return { kind: "task" as const, tablero: !connected ? ("manual" as const) : problem ? ("failed" as const) : ("queued" as const), problem };
+/** Vuelve a poner para revisar algo descartado o marcado como hecho. Lo aprobado no vuelve: ya creó algo. */
+export const restoreItem = (db: Db, actor: Actor, input: unknown) =>
+  perform(db, actor, { input, schema: z.object({ itemId: uuidSchema }) }, async (tx, data, log) => {
+    const item = await one(tx.select().from(t.captureItems).where(eq(t.captureItems.id, data.itemId)).for("update"), "No existe esa propuesta");
+    await visibleCapture(tx, actor, item.captureId);
+    if (item.state !== "discarded" && item.state !== "done") throw new UserError("Solo se recupera lo descartado o lo que marcaste como hecho");
+    await tx.update(t.captureItems).set({ state: "proposed", reviewedById: null, reviewedAt: null, resolvedQuote: null, resolvedInId: null }).where(eq(t.captureItems.id, item.id));
+    await log("item.restore", `${actor.name} volvió a poner para revisar «${item.title}»`, item.clientId);
+    return null;
   });
 
 /** Dato de Turm OS que falta para poder crear la tarea en el Tablero, o null si está todo. */

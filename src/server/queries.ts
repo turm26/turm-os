@@ -1,4 +1,4 @@
-import { and, asc, count, desc, eq, gte, inArray, isNotNull, isNull, sql, sum } from "drizzle-orm";
+import { and, asc, count, desc, eq, gte, inArray, isNotNull, isNull, ne, sql, sum } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import type { Db } from "@/db/client";
 import * as t from "@/db/schema";
@@ -94,25 +94,66 @@ export async function pickers(db: Db) {
 }
 export type Pickers = Awaited<ReturnType<typeof pickers>>;
 
+const captureOrigin = {
+  id: t.captures.id,
+  subject: t.captures.subject,
+  source: t.captures.source,
+  createdAt: t.captures.createdAt,
+  receivedAt: t.captures.receivedAt,
+  mailbox: t.captures.mailbox,
+  fromAddress: t.captures.fromAddress,
+  sourceUrl: t.captures.sourceUrl,
+  clientId: t.captures.clientId,
+};
+const resolvedIn = alias(t.captures, "resolved_in");
+
 export async function captureInbox(db: Db, viewer: Viewer) {
-  const [waiting, failed, items] = await Promise.all([
+  const [waiting, failed, items, reviewed] = await Promise.all([
     db.select({ id: t.captures.id, subject: t.captures.subject, attempts: t.captures.attempts, createdAt: t.captures.createdAt }).from(t.captures).where(and(eq(t.captures.state, "pending"), visibleTo(viewer))).orderBy(asc(t.captures.createdAt)),
     db.select({ id: t.captures.id, subject: t.captures.subject, error: t.captures.error, createdAt: t.captures.createdAt }).from(t.captures).where(and(eq(t.captures.state, "failed"), visibleTo(viewer))).orderBy(desc(t.captures.createdAt)),
     db
-      .select({ item: t.captureItems, capture: { id: t.captures.id, subject: t.captures.subject, source: t.captures.source, createdAt: t.captures.createdAt, receivedAt: t.captures.receivedAt, mailbox: t.captures.mailbox, fromAddress: t.captures.fromAddress, sourceUrl: t.captures.sourceUrl } })
+      .select({ item: t.captureItems, capture: captureOrigin, resolved: { fromAddress: resolvedIn.fromAddress, receivedAt: resolvedIn.receivedAt } })
       .from(t.captureItems)
       .innerJoin(t.captures, eq(t.captureItems.captureId, t.captures.id))
+      .leftJoin(resolvedIn, eq(t.captureItems.resolvedInId, resolvedIn.id))
       .where(and(eq(t.captureItems.state, "proposed"), visibleTo(viewer)))
       .orderBy(desc(t.captures.createdAt), asc(t.captureItems.createdAt)),
+    db
+      .select({
+        id: t.captureItems.id,
+        kind: t.captureItems.kind,
+        title: t.captureItems.title,
+        state: t.captureItems.state,
+        reviewedAt: t.captureItems.reviewedAt,
+        clientId: t.captureItems.clientId,
+        clientName: t.clients.name,
+        assigneeName: t.team.name,
+        loadedAt: t.captureItems.loadedAt,
+        tableroState: t.captureItems.tableroState,
+        tableroError: t.captureItems.tableroError,
+        tableroTask: t.captureItems.tableroTask,
+        tableroUrl: t.captureItems.tableroUrl,
+        capture: captureOrigin,
+      })
+      .from(t.captureItems)
+      .innerJoin(t.captures, eq(t.captureItems.captureId, t.captures.id))
+      .leftJoin(t.clients, eq(t.captureItems.clientId, t.clients.id))
+      .leftJoin(t.team, eq(t.captureItems.assigneeId, t.team.id))
+      .where(and(ne(t.captureItems.state, "proposed"), visibleTo(viewer)))
+      .orderBy(desc(t.captureItems.reviewedAt))
+      .limit(12),
   ]);
-  const groups: { capture: (typeof items)[number]["capture"]; items: (typeof items)[number]["item"][] }[] = [];
+  type Row = (typeof items)[number];
+  const groups: { capture: Row["capture"]; items: (Row["item"] & { resolved: Row["resolved"] })[] }[] = [];
   for (const row of items) {
+    const item = { ...row.item, resolved: row.resolved };
     const group = groups.find((candidate) => candidate.capture.id === row.capture.id);
-    if (group) group.items.push(row.item);
-    else groups.push({ capture: row.capture, items: [row.item] });
+    if (group) group.items.push(item);
+    else groups.push({ capture: row.capture, items: [item] });
   }
-  return { waiting, failed, groups };
+  return { waiting, failed, groups, reviewed };
 }
+export type ReviewedItem = Awaited<ReturnType<typeof captureInbox>>["reviewed"][number];
 
 /** Uso de la IA en el mes en curso, para ver cuánto cuesta. */
 export async function captureUsageThisMonth(db: Db) {

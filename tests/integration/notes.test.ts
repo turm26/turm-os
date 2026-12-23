@@ -38,7 +38,7 @@ describe("notas de reuniones presenciales", () => {
     const seen: ExtractionContext[] = [];
     const extractor: Extractor = async (context) => {
       seen.push(context);
-      return { model: "fake", inputTokens: 10, outputTokens: 10, output: { client_key: null, items: [{ kind: "task", title: "Mandar la propuesta de SEO", detail: "", quote: "", brand_key: null, service: "seo", assignee_key: null, due_date: null }] } };
+      return { model: "fake", inputTokens: 10, outputTokens: 10, output: { client_key: null, resolved: [], items: [{ kind: "task", title: "Mandar la propuesta de SEO", detail: "", quote: "", brand_key: null, service: "seo", assignee_key: null, due_date: null }] } };
     };
     await processPendingCaptures(extractor, db);
     expect(seen[0]).toMatchObject({ fixedClientId: clientId, fixedBrandId: hogar });

@@ -1,7 +1,7 @@
-import { and, asc, desc, eq, lte, ne, sql } from "drizzle-orm";
+import { and, asc, desc, eq, lt, lte, ne, sql } from "drizzle-orm";
 import type { Db } from "@/db/client";
 import * as t from "@/db/schema";
-import { toProposals, type ExtractionContext } from "@/domain/capture";
+import { toProposals, toResolved, type CaptureText, type ExtractionContext } from "@/domain/capture";
 import { clientForAddress, todayInZone, type Service } from "@/domain/text";
 import type { Extractor } from "./capture-ai";
 import { recordExtraction } from "./ops";
@@ -75,18 +75,31 @@ export async function processPendingCaptures(extractor: Extractor, db: Db, limit
           .orderBy(desc(t.captureItems.createdAt))
           .limit(40)
       : [];
+    // Solo de la misma persona y de mails anteriores: uno viejo que se procesa tarde no resuelve nada.
+    const open =
+      capture.threadKey && capture.createdById && capture.receivedAt
+        ? await db
+            .select({ id: t.captureItems.id, title: t.captureItems.title })
+            .from(t.captureItems)
+            .innerJoin(t.captures, eq(t.captureItems.captureId, t.captures.id))
+            .where(and(eq(t.captures.threadKey, capture.threadKey), eq(t.captures.createdById, capture.createdById), lt(t.captures.receivedAt, capture.receivedAt), eq(t.captureItems.state, "proposed"), eq(t.captureItems.kind, "task")))
+            .orderBy(asc(t.captureItems.createdAt))
+            .limit(25)
+        : [];
     try {
-      const result = await extractor(context, {
+      const text: CaptureText = {
         source: capture.source,
         subject: capture.subject,
         body: capture.body,
         fromAddress: capture.fromAddress,
         receivedOn: capture.receivedAt ? todayInZone(undefined, capture.receivedAt) : null,
         alreadyProposed: previous.map((item) => item.title),
-      });
+        open,
+      };
+      const result = await extractor(context, text);
       const proposals = toProposals(result.output, context);
       const clientId = fixedClientId ?? (proposals.length > 0 && proposals.every((proposal) => proposal.clientId === proposals[0]!.clientId) ? proposals[0]!.clientId : null);
-      await recordExtraction(db, { captureId: capture.id, ok: true, proposals, clientId, model: result.model, inputTokens: result.inputTokens, outputTokens: result.outputTokens });
+      await recordExtraction(db, { captureId: capture.id, ok: true, proposals, resolved: toResolved(result.output, text), clientId, model: result.model, inputTokens: result.inputTokens, outputTokens: result.outputTokens });
     } catch (error) {
       console.error("Fallo al procesar una captura:", (error as Error).message);
       await recordExtraction(db, { captureId: capture.id, ok: false, error: (error as Error).message || "Error desconocido" });

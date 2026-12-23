@@ -17,7 +17,7 @@ export default async function NotesPage({ searchParams }: { searchParams: Promis
       <div className="head">
         <div>
           <h1>Reuniones</h1>
-          <p>Un anotador para reuniones presenciales. Escribís mientras se habla y, al terminar, la IA saca las tareas y decisiones a la Captura. La nota queda guardada en la ficha del cliente.</p>
+          <p>Un anotador para reuniones presenciales. Escribís mientras se habla y, al terminar, la IA saca las tareas y lo acordado, y te lo deja en «Para revisar». La nota queda guardada en la ficha del cliente.</p>
         </div>
       </div>
       <div className="card">

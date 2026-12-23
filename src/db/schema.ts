@@ -136,7 +136,8 @@ export const captureState = pgEnum("capture_state", ["pending", "done", "failed"
 export const captureItemKind = pgEnum("capture_item_kind", ["task", "decision"]);
 /** queued: el worker la manda al Tablero. sent: creada allá. failed: necesita que alguien corrija algo. */
 export const tableroState = pgEnum("tablero_state", ["queued", "sent", "failed"]);
-export const captureItemState = pgEnum("capture_item_state", ["proposed", "approved", "discarded"]);
+/** done: ya estaba hecha cuando se revisó. discarded: la propuesta no servía. */
+export const captureItemState = pgEnum("capture_item_state", ["proposed", "approved", "discarded", "done"]);
 
 /**
  * Casillas de Gmail conectadas en modo solo lectura. Una persona puede tener varias.
@@ -229,6 +230,9 @@ export const captureItems = pgTable(
     assigneeId: uuid("assignee_id").references(() => team.id, { onDelete: "set null" }),
     dueDate: date("due_date"),
     state: captureItemState("state").notNull().default("proposed"),
+    /** La IA encontró en un mail posterior que esto ya se resolvió: la frase y dónde está. Solo es un aviso. */
+    resolvedQuote: text("resolved_quote"),
+    resolvedInId: uuid("resolved_in_id").references(() => captures.id, { onDelete: "set null" }),
     reviewedById: uuid("reviewed_by_id").references(() => users.id, { onDelete: "set null" }),
     reviewedAt: timestamp("reviewed_at", { withTimezone: true }),
     /** Para tareas aprobadas: cuándo quedó cargada en el Tablero. */

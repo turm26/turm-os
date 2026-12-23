@@ -11,9 +11,9 @@ La oficina central privada de Turm. Guarda lo que Turm sabe y acuerda con cada c
 |---|---|
 | **Clientes** | Un cliente es la empresa que paga. Su ficha guarda los dominios de correo, el contacto, las notas, las decisiones acordadas, las tareas y el historial. |
 | **Marcas** | Lo que el equipo trabaja de cada cliente. Cada marca se vincula con su proyecto del Tablero por la clave (por ejemplo `HOG`) y define quién se ocupa de cada servicio (Google Ads, Meta Ads, SEO, etc.). |
-| **Correo** | Solo para el propietario: conecta sus casillas de Gmail en modo solo lectura para que los mails de clientes y las notas de Meet entren solos a la Captura. Ver abajo. |
-| **Captura** | Llegan los mails de clientes y las notas de Meet, y se puede pegar cualquier otro texto. La IA propone tareas y decisiones, con cliente, marca, servicio, responsable y fecha. Nada se crea sin aprobación. |
-| **Reuniones** | Anotador para reuniones presenciales: se elige cliente y marca y se escribe libre, estilo Notion (`## ` título, `- ` viñeta, `[] ` casilla), con guardado automático. «Procesar con IA» manda la nota a la Captura; la nota completa queda en la ficha del cliente con fecha y participantes. Sin grabación. |
+| **Correo** | Solo para el propietario: conecta sus casillas de Gmail en modo solo lectura para que los mails de clientes y las notas de Meet entren solos a «Para revisar». Ver abajo. |
+| **Para revisar** | Lo que la IA encontró en los mails de clientes, las notas de Meet y los textos pegados, agrupado por el mail o la reunión de donde salió (en el código, la Captura: `/captura`). Cada cosa «falta hacer» (tarea) o «ya quedó acordado» (decisión). Se elige quién la hace, o se marca «Ya está hecha» o «No sirve», que se pueden recuperar. Si un mail posterior de la misma conversación muestra que una tarea pendiente ya se resolvió, avisa con la frase y espera confirmación. Nada se crea sin aprobación. |
+| **Reuniones** | Anotador para reuniones presenciales: se elige cliente y marca y se escribe libre, estilo Notion (`## ` título, `- ` viñeta, `[] ` casilla), con guardado automático. «Procesar con IA» manda la nota a «Para revisar»; la nota completa queda en la ficha del cliente con fecha y participantes. Sin grabación. |
 | **Para el Tablero** | Las tareas aprobadas que todavía no están en el Tablero. Con la conexión activada se crean solas y acá quedan las que necesitan una corrección; sin ella, se copian a mano. |
 | **Diagnósticos** | Diagnóstico de IA por empresa (Turm primero, después clientes). Encuesta de 3 preguntas por enlace secreto sin cuenta, entrevistas que la IA convierte en tarjetas de hallazgo, mapa por proceso, casos con impacto en cinco valores (tiempo, calidad, velocidad, crecimiento, riesgo de persona clave), puntaje y ranking, e índice de madurez al inicio y al final. Ver abajo. |
 | **Equipo** | Las personas que pueden quedar a cargo de una tarea. No necesitan entrar a Turm OS. |
@@ -59,7 +59,7 @@ Con una cuenta de administrador del Google Workspace de Turm, en <https://consol
 
 ## Conexión con el Tablero
 
-Al aprobar una tarea en Captura, el `worker` la crea en el Tablero en unos 15 segundos. Nada se manda sin esa aprobación, y las decisiones nunca salen de Turm OS.
+Al aprobar una tarea en «Para revisar», el `worker` la crea en el Tablero en unos 15 segundos. Nada se manda sin esa aprobación, y las decisiones nunca salen de Turm OS.
 
 - **Proyecto:** el de la clave del Tablero cargada en la marca.
 - **Responsable:** la persona del Tablero que tiene el correo cargado en **Equipo**. Recibe el aviso de siempre.
@@ -85,7 +85,7 @@ Borrar un diagnóstico es solo del propietario y se lleva encuesta, entrevistas,
 
 ## IA y privacidad
 
-- El modelo es Claude Haiku 5.5 (USD 0,10 por millón de tokens de entrada y USD 0,50 de salida). La página de Captura muestra el uso del mes.
+- El modelo es Claude Haiku 5.5 (USD 0,10 por millón de tokens de entrada y USD 0,50 de salida). La página «Para revisar» muestra el uso del mes.
 - Los mails de clientes y las notas de Meet se mandan a la IA igual que un texto pegado.
 - Solo el proceso `worker` tiene la clave `ANTHROPIC_API_KEY`. La app web no la ve.
 - Antes de mandar el texto se tapan contraseñas, claves, tokens y números de tarjeta.

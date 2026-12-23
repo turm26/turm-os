@@ -63,7 +63,7 @@ export const activity = pgTable(
 export const team = pgTable("team", {
   id: id(),
   name: text("name").notNull().unique(),
-  /** Correo con el que entra al Tablero: sirve para vincularla cuando exista la conexión. */
+  /** Correo con el que entra al Tablero: con él se le asignan las tareas allá. */
   email: text("email"),
   active: boolean("active").notNull().default(true),
   createdAt: createdAt(),
@@ -134,6 +134,8 @@ export const brandOwners = pgTable(
 export const captureSource = pgEnum("capture_source", ["manual", "gmail", "meet", "note"]);
 export const captureState = pgEnum("capture_state", ["pending", "done", "failed", "discarded"]);
 export const captureItemKind = pgEnum("capture_item_kind", ["task", "decision"]);
+/** queued: el worker la manda al Tablero. sent: creada allá. failed: necesita que alguien corrija algo. */
+export const tableroState = pgEnum("tablero_state", ["queued", "sent", "failed"]);
 export const captureItemState = pgEnum("capture_item_state", ["proposed", "approved", "discarded"]);
 
 /**
@@ -232,11 +234,20 @@ export const captureItems = pgTable(
     /** Para tareas aprobadas: cuándo quedó cargada en el Tablero. */
     loadedAt: timestamp("loaded_at", { withTimezone: true }),
     loadedById: uuid("loaded_by_id").references(() => users.id, { onDelete: "set null" }),
+    /** Envío automático al Tablero. null: se pasa a mano (aprobada sin la conexión activa). */
+    tableroState: tableroState("tablero_state"),
+    tableroAttempts: integer("tablero_attempts").notNull().default(0),
+    tableroNextAt: timestamp("tablero_next_at", { withTimezone: true }).notNull().defaultNow(),
+    tableroError: text("tablero_error"),
+    /** Tarea creada allá, por ejemplo HOG-12, y su dirección. */
+    tableroTask: text("tablero_task"),
+    tableroUrl: text("tablero_url"),
     createdAt: createdAt(),
   },
   (table) => [
     index("capture_items_capture_idx").on(table.captureId),
     index("capture_items_state_idx").on(table.state),
+    index("capture_items_tablero_queue_idx").on(table.tableroNextAt).where(sql`${table.tableroState} = 'queued'`),
     index("capture_items_to_load_idx").on(table.kind, table.state).where(sql`${table.loadedAt} is null`),
   ],
 );

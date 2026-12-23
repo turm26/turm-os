@@ -78,6 +78,13 @@
       "when": 1797962976472,
       "tag": "0010_correo",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1798040954157,
+      "tag": "0011_conexion_tablero",
+      "breakpoints": true
     }
   ]
 }

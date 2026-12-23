@@ -14,7 +14,7 @@ import { clearSessionCookie, currentUser, sessionToken, setSessionCookie } from 
 
 const UNAVAILABLE = "La base de datos no está disponible. Tus datos no se modificaron; probá de nuevo en un momento.";
 
-/** Escrituras que la interfaz puede pedir. recordExtraction no está: es solo del worker. */
+/** Escrituras que la interfaz puede pedir. recordExtraction y recordTableroResult no están: son solo del worker. */
 const WEB_OPS = {
   createUser: ops.createUser,
   resetPassword: ops.resetPassword,
@@ -40,6 +40,7 @@ const WEB_OPS = {
   approveItem: ops.approveItem,
   discardItems: ops.discardItems,
   setLoaded: ops.setLoaded,
+  sendToTablero: ops.sendToTablero,
   createNote: ops.createNote,
   updateNote: ops.updateNote,
   processNote: ops.processNote,

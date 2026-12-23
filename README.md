@@ -3,7 +3,7 @@
 La oficina central privada de Turm. Guarda lo que Turm sabe y acuerda con cada cliente, y desde acá salen las tareas que el equipo hace en el Tablero.
 
 - **Es privado.** Solo entran las personas a las que el propietario les da acceso. Tener cuenta en el Tablero no da acceso a Turm OS.
-- **No toca el Tablero.** Es otra app, con su propia base de datos. Por ahora le entrega las tareas a mano: se copian y se marcan como cargadas. La conexión automática es un paso posterior y necesita aprobación.
+- **Es otra app que el Tablero**, con su propia base de datos. Lo único que hace allá es crear las tareas aprobadas, si la conexión está activada (ver [Conexión con el Tablero](#conexión-con-el-tablero)). Si no, se copian a mano.
 
 ## Qué hace la versión 0.1
 
@@ -14,7 +14,7 @@ La oficina central privada de Turm. Guarda lo que Turm sabe y acuerda con cada c
 | **Correo** | Solo para el propietario: conecta sus casillas de Gmail en modo solo lectura para que los mails de clientes y las notas de Meet entren solos a la Captura. Ver abajo. |
 | **Captura** | Llegan los mails de clientes y las notas de Meet, y se puede pegar cualquier otro texto. La IA propone tareas y decisiones, con cliente, marca, servicio, responsable y fecha. Nada se crea sin aprobación. |
 | **Reuniones** | Anotador para reuniones presenciales: se elige cliente y marca y se escribe libre, estilo Notion (`## ` título, `- ` viñeta, `[] ` casilla), con guardado automático. «Procesar con IA» manda la nota a la Captura; la nota completa queda en la ficha del cliente con fecha y participantes. Sin grabación. |
-| **Para el Tablero** | Las tareas aprobadas, agrupadas por responsable, con el texto listo para copiar al proyecto del Tablero. |
+| **Para el Tablero** | Las tareas aprobadas que todavía no están en el Tablero. Con la conexión activada se crean solas y acá quedan las que necesitan una corrección; sin ella, se copian a mano. |
 | **Diagnósticos** | Diagnóstico de IA por empresa (Turm primero, después clientes). Encuesta de 3 preguntas por enlace secreto sin cuenta, entrevistas que la IA convierte en tarjetas de hallazgo, mapa por proceso, casos con impacto en cinco valores (tiempo, calidad, velocidad, crecimiento, riesgo de persona clave), puntaje y ranking, e índice de madurez al inicio y al final. Ver abajo. |
 | **Equipo** | Las personas que pueden quedar a cargo de una tarea. No necesitan entrar a Turm OS. |
 | **Accesos** y **Registro de cambios** | Solo para el propietario: quién entra, y quién hizo qué y cuándo. |
@@ -56,6 +56,20 @@ Con una cuenta de administrador del Google Workspace de Turm, en <https://consol
 3. Crear un cliente OAuth de tipo **Aplicación web** con esta URI de redireccionamiento: `https://os.turm.digital/api/correo/callback`.
 4. Si el Workspace restringe apps de terceros, marcar esta como de confianza en admin.google.com → Seguridad → Controles de API.
 5. En el `.env` del servidor completar `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` y `MAIL_TOKEN_KEY` (`openssl rand -hex 32`). `APP_URL` tiene que ser la dirección pública.
+
+## Conexión con el Tablero
+
+Al aprobar una tarea en Captura, el `worker` la crea en el Tablero en unos 15 segundos. Nada se manda sin esa aprobación, y las decisiones nunca salen de Turm OS.
+
+- **Proyecto:** el de la clave del Tablero cargada en la marca.
+- **Responsable:** la persona del Tablero que tiene el correo cargado en **Equipo**. Recibe el aviso de siempre.
+- **Autor:** la persona del Tablero con el mismo correo que la cuenta de Turm OS que aprobó.
+- **Si falta un dato** (clave, correo, proyecto archivado), la tarea queda en **Para el Tablero** con el motivo y el botón «Reintentar».
+- **Si el Tablero no responde,** se reintenta solo durante unas 3 horas; después queda para reintentar a mano.
+- **Sin duplicados:** cada tarea viaja con su identificador y el Tablero devuelve la ya creada si le llega dos veces.
+- **Las aprobadas antes de activar la conexión no se mandan solas:** cada una tiene su botón «Mandar al Tablero».
+
+Para activarla, poner la misma clave (`openssl rand -hex 32`) como `TURM_OS_TOKEN` en el `.env` del Tablero y como `TABLERO_TOKEN` en el de Turm OS, junto con `TABLERO_URL` (la dirección pública del Tablero). **Para el Tablero** le muestra al propietario qué marcas y personas falta vincular. Para desactivarla, vaciar `TABLERO_TOKEN`.
 
 ## Diagnóstico de IA
 
@@ -112,5 +126,4 @@ npm run build
 ## Próximos pasos
 
 1. **Correo de Agustín.** El modelo ya admite casillas de varias personas; hoy solo las conecta el propietario.
-2. **Conexión con el Tablero.** Hace falta un agregado chico en el Tablero para que Turm OS cree las tareas directamente. Solo con aprobación.
-3. Otros módulos, solo si los anteriores se usan.
+2. Otros módulos, solo si los anteriores se usan.

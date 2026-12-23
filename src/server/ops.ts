@@ -2,9 +2,10 @@ import { and, asc, eq, inArray, isNull, notInArray, or, type SQL } from "drizzle
 import { z } from "zod";
 import type { Db, Tx } from "@/db/client";
 import * as t from "@/db/schema";
-import { MAX_CAPTURE_ATTEMPTS, MAX_CAPTURE_CHARS, retryDelayMs, type Proposal } from "@/domain/capture";
+import { MAX_CAPTURE_ATTEMPTS, MAX_CAPTURE_CHARS, MAX_TABLERO_ATTEMPTS, retryDelayMs, type Proposal } from "@/domain/capture";
 import { parseDomains, todayInZone } from "@/domain/text";
 import { generateTemporaryPassword, hashPassword, normalizeEmail } from "./auth";
+import { tableroReady } from "./tablero-api";
 import { UserError, optionalDate, optionalText, optionalUuid, perform, requiredText, uuidSchema, type Actor } from "./core";
 
 /**
@@ -514,9 +515,65 @@ export const approveItem = (db: Db, actor: Actor, input: unknown) =>
     const brand = await brandOfClient(tx, item.brandId, item.clientId);
     if (!item.assigneeId) throw new UserError("Elegí quién se hace cargo de la tarea");
     const person = await activeTeamMember(tx, item.assigneeId);
-    await tx.update(t.captureItems).set(reviewed).where(eq(t.captureItems.id, item.id));
+    // Sin la conexión queda para pasarla a mano. Si falta un dato para enviarla, se avisa ya mismo.
+    const connected = tableroReady();
+    const problem = connected ? missingForTablero(brand, person) : null;
+    await tx
+      .update(t.captureItems)
+      .set({ ...reviewed, ...(connected ? { tableroState: problem ? ("failed" as const) : ("queued" as const), tableroError: problem, tableroNextAt: new Date() } : {}) })
+      .where(eq(t.captureItems.id, item.id));
     await log("item.approve", `${actor.name} aprobó una tarea para ${person.name} en ${brand.name}: ${item.title}`, item.clientId);
-    return { kind: "task" as const };
+    return { kind: "task" as const, tablero: !connected ? ("manual" as const) : problem ? ("failed" as const) : ("queued" as const), problem };
+  });
+
+/** Dato de Turm OS que falta para poder crear la tarea en el Tablero, o null si está todo. */
+export function missingForTablero(brand: { name: string; tableroKey: string | null } | null, person: { name: string; email: string | null } | null): string | null {
+  if (!brand) return "La tarea quedó sin marca";
+  if (!brand.tableroKey) return `Falta la clave del proyecto del Tablero en la marca ${brand.name}`;
+  if (!person) return "La tarea quedó sin responsable";
+  if (!person.email) return `Falta el correo del Tablero de ${person.name} en Equipo`;
+  return null;
+}
+
+/** Manda (o vuelve a mandar) al Tablero tareas ya aprobadas. Repetirlo no duplica: el Tablero reconoce cada una. */
+export const sendToTablero = (db: Db, actor: Actor, input: unknown) =>
+  perform(db, actor, { input, schema: z.object({ itemIds: z.array(uuidSchema).min(1).max(100) }) }, async (tx, data, log) => {
+    if (!tableroReady()) throw new UserError("La conexión con el Tablero no está activada");
+    const items = await tx
+      .update(t.captureItems)
+      .set({ tableroState: "queued", tableroAttempts: 0, tableroError: null, tableroNextAt: new Date() })
+      .where(and(inArray(t.captureItems.id, data.itemIds), eq(t.captureItems.kind, "task"), eq(t.captureItems.state, "approved"), isNull(t.captureItems.loadedAt)))
+      .returning({ title: t.captureItems.title, clientId: t.captureItems.clientId });
+    if (items.length === 0) throw new UserError("Esa tarea ya está en el Tablero");
+    await log("item.send", `${actor.name} mandó ${items.length === 1 ? `«${items[0]!.title}»` : `${items.length} tareas`} al Tablero`, items[0]!.clientId);
+    return { queued: items.length };
+  });
+
+/** El worker registra qué respondió el Tablero. */
+export const recordTableroResult = (
+  db: Db,
+  input: { itemId: string } & ({ ok: true; task: string; url: string } | { ok: false; error: string; retry: boolean }),
+) =>
+  perform(db, null, { systemOnly: true, input, schema: z.object({ itemId: uuidSchema }).loose() }, async (tx, _data, log) => {
+    const item = await one(tx.select().from(t.captureItems).where(eq(t.captureItems.id, input.itemId)).for("update"), "No existe esa tarea");
+    if (input.ok) {
+      await tx
+        .update(t.captureItems)
+        .set({ tableroState: "sent", tableroError: null, tableroTask: input.task, tableroUrl: input.url, loadedAt: item.loadedAt ?? new Date() })
+        .where(eq(t.captureItems.id, item.id));
+      await log("item.sent", `«${item.title}» quedó creada en el Tablero como ${input.task}`, item.clientId);
+      return null;
+    }
+    // Si mientras tanto alguien la marcó como cargada a mano, el fallo ya no importa.
+    if (item.tableroState !== "queued") return null;
+    const failed = !input.retry || item.tableroAttempts >= MAX_TABLERO_ATTEMPTS;
+    const error = input.error.slice(0, 500);
+    await tx
+      .update(t.captureItems)
+      .set({ tableroState: failed ? "failed" : "queued", tableroError: error, tableroNextAt: new Date(Date.now() + retryDelayMs(item.tableroAttempts)) })
+      .where(eq(t.captureItems.id, item.id));
+    if (failed) await log("item.send_failed", `No se pudo crear «${item.title}» en el Tablero: ${error}`, item.clientId);
+    return null;
   });
 
 export const discardItems = (db: Db, actor: Actor, input: unknown) =>
@@ -535,8 +592,9 @@ export const setLoaded = (db: Db, actor: Actor, input: unknown) =>
   perform(db, actor, { input, schema: z.object({ itemIds: z.array(uuidSchema).min(1).max(100), loaded: z.boolean() }) }, async (tx, data, log) => {
     const items = await tx
       .update(t.captureItems)
-      .set(data.loaded ? { loadedAt: new Date(), loadedById: actor.id } : { loadedAt: null, loadedById: null })
-      .where(and(inArray(t.captureItems.id, data.itemIds), eq(t.captureItems.kind, "task"), eq(t.captureItems.state, "approved")))
+      // A mano, sale de la cola de envío. Las que creó la conexión no se tocan: ya existen en el Tablero.
+      .set({ ...(data.loaded ? { loadedAt: new Date(), loadedById: actor.id } : { loadedAt: null, loadedById: null }), tableroState: null, tableroError: null })
+      .where(and(inArray(t.captureItems.id, data.itemIds), eq(t.captureItems.kind, "task"), eq(t.captureItems.state, "approved"), isNull(t.captureItems.tableroTask)))
       .returning({ id: t.captureItems.id, title: t.captureItems.title, clientId: t.captureItems.clientId });
     if (items.length === 0) throw new UserError("No hay tareas aprobadas para marcar");
     const what = items.length === 1 ? `«${items[0]!.title}»` : `${items.length} tareas`;

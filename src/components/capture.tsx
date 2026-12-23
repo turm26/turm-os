@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import type { Pickers } from "@/server/queries";
-import { CopyButton, OpButton, OpForm, SaveSelect, useOp } from "./kit";
+import { CopyButton, OpButton, OpForm, SaveSelect, notify, useOp } from "./kit";
 
 export function CaptureForm({ clients }: { clients: { id: string; name: string }[] }) {
   return (
@@ -54,6 +54,15 @@ export function ProposalCard({ item, pickers }: { item: Item; pickers: Pickers }
   const missing =
     !item.clientId ? "Falta el cliente" : item.kind === "task" && !item.brandId ? "Falta la marca" : item.kind === "task" && !item.assigneeId ? "Falta el responsable" : null;
 
+  const approve = async () => {
+    const value = (await call("approveItem", input)) as { kind: string; tablero?: string; problem?: string | null } | undefined;
+    if (!value) return;
+    if (value.kind === "decision") notify("Decisión guardada en la ficha del cliente");
+    else if (value.tablero === "queued") notify("Tarea aprobada: en unos segundos aparece en el Tablero");
+    else if (value.tablero === "failed") notify(`Tarea aprobada, pero no se pudo mandar. ${value.problem}. Está en «Para el Tablero»`, true);
+    else notify("Tarea aprobada: está en «Para el Tablero»");
+  };
+
   return (
     <div className={`card stack proposal${item.kind === "decision" ? " decision" : ""}`}>
       <div className="row between">
@@ -94,7 +103,7 @@ export function ProposalCard({ item, pickers }: { item: Item; pickers: Pickers }
         )}
       </div>
       <div className="row">
-        <button type="button" disabled={pending || Boolean(missing)} onClick={() => call("approveItem", input, item.kind === "task" ? "Tarea aprobada: está en «Para el Tablero»" : "Decisión guardada en la ficha del cliente")}>
+        <button type="button" disabled={pending || Boolean(missing)} onClick={approve}>
           Aprobar
         </button>
         <OpButton op="discardItems" input={{ itemIds: [item.id] }} label="Descartar" kind="danger" />
@@ -103,11 +112,14 @@ export function ProposalCard({ item, pickers }: { item: Item; pickers: Pickers }
   );
 }
 
-export function TaskToLoad({ task, text }: { task: { id: string; title: string }; text: string }) {
+/** Acciones de una tarea aprobada. En cola no se ofrece pasarla a mano: podría quedar dos veces. */
+export function TaskToLoad({ task, text, connected }: { task: { id: string; title: string; tableroState: string | null }; text: string; connected: boolean }) {
+  const queued = connected && task.tableroState === "queued";
   return (
     <div className="row">
-      <CopyButton text={text} />
-      <OpButton op="setLoaded" input={{ itemIds: [task.id], loaded: true }} label="Ya la cargué" kind="solid" done="Marcada como cargada en el Tablero" />
+      {!queued && <CopyButton text={text} />}
+      {!queued && <OpButton op="setLoaded" input={{ itemIds: [task.id], loaded: true }} label="Ya la cargué" kind={connected ? "ghost" : "solid"} done="Marcada como cargada en el Tablero" />}
+      {connected && <OpButton op="sendToTablero" input={{ itemIds: [task.id] }} label={task.tableroState === null ? "Mandar al Tablero" : "Reintentar"} kind={queued ? "ghost" : "solid"} done="En unos segundos aparece en el Tablero" />}
     </div>
   );
 }

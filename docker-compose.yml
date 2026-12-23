@@ -11,6 +11,11 @@ x-google-env: &google-env
   MAIL_TOKEN_KEY: ${MAIL_TOKEN_KEY:-}
   MEET_NOTES_SENDERS: ${MEET_NOTES_SENDERS:-}
 
+# Conexión con el Tablero. Sin estos datos, las tareas aprobadas se pasan a mano.
+x-tablero-env: &tablero-env
+  TABLERO_URL: ${TABLERO_URL:-}
+  TABLERO_TOKEN: ${TABLERO_TOKEN:-}
+
 services:
   db:
     image: postgres:17
@@ -41,7 +46,7 @@ services:
     image: turm-os-app
     restart: unless-stopped
     environment:
-      <<: [*app-env, *google-env]
+      <<: [*app-env, *google-env, *tablero-env]
     ports:
       - "${APP_BIND:-127.0.0.1}:${APP_PORT:-3100}:3100"
     depends_on:
@@ -60,7 +65,7 @@ services:
     restart: unless-stopped
     command: ["node", "dist/worker.mjs"]
     environment:
-      <<: [*app-env, *google-env]
+      <<: [*app-env, *google-env, *tablero-env]
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       CAPTURE_MODEL: ${CAPTURE_MODEL:-claude-haiku-5-5}
     depends_on:

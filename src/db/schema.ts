@@ -136,8 +136,8 @@ export const captureState = pgEnum("capture_state", ["pending", "done", "failed"
 export const captureItemKind = pgEnum("capture_item_kind", ["task", "decision"]);
 /** queued: el worker la manda al Tablero. sent: creada allá. failed: necesita que alguien corrija algo. */
 export const tableroState = pgEnum("tablero_state", ["queued", "sent", "failed"]);
-/** done: ya estaba hecha cuando se revisó. discarded: la propuesta no servía. */
-export const captureItemState = pgEnum("capture_item_state", ["proposed", "approved", "discarded", "done"]);
+/** done: ya estaba hecha cuando se revisó. discarded: la propuesta no servía. copied: de un mail en copia que no le pide nada a quien lo recibió; se aparta sin revisar. */
+export const captureItemState = pgEnum("capture_item_state", ["proposed", "approved", "discarded", "done", "copied"]);
 
 /**
  * Casillas de Gmail conectadas en modo solo lectura. Una persona puede tener varias.
@@ -193,6 +193,8 @@ export const captures = pgTable(
     threadKey: text("thread_key"),
     /** Dirección para abrir el original (Gmail o el documento de las notas). */
     sourceUrl: text("source_url"),
+    /** Quien conectó la casilla figura solo en copia. */
+    copied: boolean("copied").notNull().default(false),
     /** Cuándo llegó el mail, que puede ser antes de que se cargara acá. */
     receivedAt: timestamp("received_at", { withTimezone: true }),
     /** Cliente elegido o reconocido antes de pasar por la IA. */

@@ -42,6 +42,7 @@ Reglas:
 - No se usan dominios públicos enteros (gmail.com, hotmail.com…), los de Turm ni los de clientes internos o inactivos. La página avisa qué clientes quedan sin reconocer. Los mails internos de Turm sobre un cliente no entran.
 - Un mail que está en dos casillas entra una vez (por su `Message-ID`); unas notas, también (por su documento).
 - En las respuestas se separa el texto citado y la IA recibe lo ya propuesto en la conversación, para no repetirlo.
+- Si las casillas de la persona figuran solo en copia (CC), lo que la IA encuentra no va a la bandeja, salvo lo que el mail le pide a ella o donde la nombra. Lo apartado queda 30 días en «En copia, no te piden nada», al final de «Para revisar», y se recupera con «Es para mí». Con una sola casilla en «Para» ya cuenta como directo. En copia oculta o por un grupo entra como siempre, porque el mail no permite saberlo.
 - Si la IA no propone nada, el contenido del mail no se conserva.
 - Lo que entra por el correo de una persona lo ven esa persona y el propietario.
 - El permiso de Google se guarda cifrado con `MAIL_TOKEN_KEY`. Si se pierde esa clave hay que reconectar las casillas; no va en las copias de la base.

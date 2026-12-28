@@ -33,7 +33,7 @@ const item = (over: Partial<ExtractionOutput["items"][number]> = {}): Extraction
   quote: "",
   brand_key: null,
   service: null,
-  assignee_key: null,
+  asks_copied: false, assignee_key: null,
   due_date: null,
   ...over,
 });
@@ -45,7 +45,7 @@ describe("propuestas", () => {
   });
 
   it("respeta el responsable que nombra el texto", () => {
-    const [proposal] = toProposals({ client_key: "c1", resolved: [], items: [item({ service: "meta_ads", assignee_key: "p2" })] }, context);
+    const [proposal] = toProposals({ client_key: "c1", resolved: [], items: [item({ service: "meta_ads", asks_copied: false, assignee_key: "p2" })] }, context);
     expect(proposal!.assigneeId).toBe("t-agos");
   });
 
@@ -72,7 +72,7 @@ describe("propuestas", () => {
       {
         client_key: "C9",
         resolved: [],
-        items: [item({ due_date: "2026-02-30", assignee_key: "P9" }), item({ title: "  ajustar presupuesto " }), item({ title: "  " }), item({ kind: "decision", title: "Pausar Google", assignee_key: "P1" })],
+        items: [item({ due_date: "2026-02-30", asks_copied: false, assignee_key: "P9" }), item({ title: "  ajustar presupuesto " }), item({ title: "  " }), item({ kind: "decision", title: "Pausar Google", asks_copied: false, assignee_key: "P1" })],
       },
       context,
     );

@@ -71,7 +71,14 @@ export async function processPendingCaptures(extractor: Extractor, db: Db, limit
           .select({ title: t.captureItems.title })
           .from(t.captureItems)
           .innerJoin(t.captures, eq(t.captureItems.captureId, t.captures.id))
-          .where(and(eq(t.captures.threadKey, capture.threadKey), ne(t.captures.id, capture.id)))
+          .where(
+            and(
+              eq(t.captures.threadKey, capture.threadKey),
+              ne(t.captures.id, capture.id),
+              // Lo apartado por estar en copia nadie lo vio: si ahora se lo piden directo, se propone.
+              capture.copied ? undefined : ne(t.captureItems.state, "copied"),
+            ),
+          )
           .orderBy(desc(t.captureItems.createdAt))
           .limit(40)
       : [];
@@ -86,6 +93,7 @@ export async function processPendingCaptures(extractor: Extractor, db: Db, limit
             .orderBy(asc(t.captureItems.createdAt))
             .limit(25)
         : [];
+    const [reader] = capture.copied && capture.createdById ? await db.select({ name: t.users.name }).from(t.users).where(eq(t.users.id, capture.createdById)) : [];
     try {
       const text: CaptureText = {
         source: capture.source,
@@ -95,9 +103,10 @@ export async function processPendingCaptures(extractor: Extractor, db: Db, limit
         receivedOn: capture.receivedAt ? todayInZone(undefined, capture.receivedAt) : null,
         alreadyProposed: previous.map((item) => item.title),
         open,
+        copiedReader: reader?.name ?? null,
       };
       const result = await extractor(context, text);
-      const proposals = toProposals(result.output, context);
+      const proposals = toProposals(result.output, context, capture.copied);
       const clientId = fixedClientId ?? (proposals.length > 0 && proposals.every((proposal) => proposal.clientId === proposals[0]!.clientId) ? proposals[0]!.clientId : null);
       await recordExtraction(db, { captureId: capture.id, ok: true, proposals, resolved: toResolved(result.output, text), clientId, model: result.model, inputTokens: result.inputTokens, outputTokens: result.outputTokens });
     } catch (error) {

@@ -6,7 +6,7 @@ import { getDb } from "@/db/client";
 import { senderName } from "@/domain/capture";
 import { aiLooksStuck, formatDateTime } from "@/domain/text";
 import { mailboxList } from "@/server/mail";
-import { captureInbox, captureUsageThisMonth, pickers, type ReviewedItem } from "@/server/queries";
+import { COPIED_DAYS, captureInbox, captureUsageThisMonth, pickers, type ReviewedItem } from "@/server/queries";
 import { requireUser } from "@/server/session";
 import { tableroReady } from "@/server/tablero-api";
 
@@ -88,9 +88,11 @@ export default async function ReviewPage({ searchParams }: { searchParams: Promi
                   {capture.subject && `«${capture.subject}» · `}
                   {whenOf(capture)}
                   {capture.mailbox && ` · llegó a ${capture.mailbox}`}
+                  {capture.copied && " · estabas en copia"}
                 </p>
               </div>
               {ready.length > 1 && <AcceptAll itemIds={ready.map((item) => item.id)} />}
+              {items.length > 1 && <OpButton op="discardItems" input={{ itemIds: items.map((item) => item.id) }} label={`Descartar las ${items.length}`} done="Descartadas. Las podés recuperar más abajo" />}
               {capture.sourceUrl && (
                 <a href={capture.sourceUrl} target="_blank" rel="noreferrer">
                   Ver original
@@ -120,6 +122,37 @@ export default async function ReviewPage({ searchParams }: { searchParams: Promi
           </section>
         );
       })}
+
+      {inbox.copied.length > 0 && (
+        <details className="card" style={{ marginTop: 24 }}>
+          <summary>
+            <b>En copia, no te piden nada</b> ({inbox.copied.length})
+          </summary>
+          <p className="muted" style={{ marginTop: 10 }}>
+            De mails donde estás solo en copia, últimos {COPIED_DAYS} días. No hace falta que hagas nada con esto.
+          </p>
+          {inbox.copied.map((item) => (
+            <div key={item.id} className="reviewed">
+              <div className="row between">
+                <span>{item.title}</span>
+                <OpButton op="restoreItem" input={{ itemId: item.id }} label="Es para mí" done="Está arriba, para revisar" />
+              </div>
+              <span className="faint">
+                {originOf(item.capture)}
+                {item.clientName && ` · ${item.clientName}`} · {whenOf(item.capture)}
+                {item.capture.sourceUrl && (
+                  <>
+                    {" · "}
+                    <a href={item.capture.sourceUrl} target="_blank" rel="noreferrer">
+                      Ver original
+                    </a>
+                  </>
+                )}
+              </span>
+            </div>
+          ))}
+        </details>
+      )}
 
       {earlier.length > 0 && (
         <section>

@@ -411,6 +411,7 @@ export const recordExtraction = (
             service: proposal.service,
             assigneeId: proposal.assigneeId && teamIds.has(proposal.assigneeId) ? proposal.assigneeId : null,
             dueDate: proposal.dueDate,
+            state: proposal.aside ? ("copied" as const) : ("proposed" as const),
           };
         }),
       );
@@ -428,7 +429,9 @@ export const recordExtraction = (
       // De un mail sin nada para proponer no hace falta guardar el contenido.
       .set({ ...(input.proposals.length === 0 && PRIVATE_SOURCES.includes(capture.source) ? { body: "" } : {}), state: "done", error: null, clientId, model: input.model, inputTokens: input.inputTokens, outputTokens: input.outputTokens, processedAt: new Date() })
       .where(eq(t.captures.id, capture.id));
-    await log("capture.done", `La IA propuso ${input.proposals.length} ${input.proposals.length === 1 ? "elemento" : "elementos"} para revisar`, clientId);
+    const aside = input.proposals.filter((proposal) => proposal.aside).length;
+    const forReview = input.proposals.length - aside;
+    await log("capture.done", `La IA propuso ${forReview} ${forReview === 1 ? "elemento" : "elementos"} para revisar${aside ? ` y apartó ${aside} de un mail en copia` : ""}`, clientId);
     return null;
   });
 
@@ -564,12 +567,12 @@ export const keepItem = (db: Db, actor: Actor, input: unknown) =>
     return null;
   });
 
-/** Vuelve a poner para revisar algo descartado o marcado como hecho. Lo aprobado no vuelve: ya creó algo. */
+/** Vuelve a poner para revisar algo descartado, marcado como hecho o apartado por estar en copia. Lo aprobado no vuelve: ya creó algo. */
 export const restoreItem = (db: Db, actor: Actor, input: unknown) =>
   perform(db, actor, { input, schema: z.object({ itemId: uuidSchema }) }, async (tx, data, log) => {
     const item = await one(tx.select().from(t.captureItems).where(eq(t.captureItems.id, data.itemId)).for("update"), "No existe esa propuesta");
     await visibleCapture(tx, actor, item.captureId);
-    if (item.state !== "discarded" && item.state !== "done") throw new UserError("Solo se recupera lo descartado o lo que marcaste como hecho");
+    if (item.state !== "discarded" && item.state !== "done" && item.state !== "copied") throw new UserError("Esto ya está para revisar o ya se aprobó");
     await tx.update(t.captureItems).set({ state: "proposed", reviewedById: null, reviewedAt: null, resolvedQuote: null, resolvedInId: null }).where(eq(t.captureItems.id, item.id));
     await log("item.restore", `${actor.name} volvió a poner para revisar «${item.title}»`, item.clientId);
     return null;

@@ -29,7 +29,7 @@ const oneTask =
   (title: string, seen: CaptureText[] = []): Extractor =>
   async (_context, capture) => {
     seen.push(capture);
-    return { output: { client_key: null, resolved: [], items: [{ kind: "task", title, detail: "", quote: "", brand_key: null, service: null, assignee_key: null, due_date: null }] }, model: "x", inputTokens: 1, outputTokens: 1 };
+    return { output: { client_key: null, resolved: [], items: [{ kind: "task", title, detail: "", quote: "", brand_key: null, service: null, asks_copied: false, assignee_key: null, due_date: null }] }, model: "x", inputTokens: 1, outputTokens: 1 };
   };
 
 describe("dos casillas de la misma persona", () => {
@@ -173,6 +173,42 @@ describe("del mail a la bandeja", () => {
 
     must(await ops.keepItem(db, ownerActor, { itemId: item.id }));
     expect((await captureInbox(db, ownerActor)).groups[0]!.items[0]!.resolvedQuote).toBeNull();
+  });
+
+  it("en copia, aparta lo que no le toca y deja para revisar lo que le piden", async () => {
+    const { db, ownerActor, memberActor } = world;
+    await addClient("Acme", "acme.com");
+    const mails: FakeMail[] = [{ id: "a1", from: "ana@acme.com", to: "agus@turm.com.ar", cc: `Lucas <${LUCAS}>`, subject: "Piezas", text: "Agus, cambiá el banner. Lucas, pasanos el presupuesto", messageId: "<1@a>" }];
+    fakeGoogle({ [LUCAS]: mails, [INFO]: [] });
+    must(await connect(LUCAS));
+    must(await connect(INFO));
+    await syncDueMailboxes(db);
+    const seen: CaptureText[] = [];
+    const base = { kind: "task" as const, detail: "", quote: "", brand_key: null, service: null, assignee_key: null, due_date: null };
+    const two: Extractor = async (_context, capture) => {
+      seen.push(capture);
+      return { output: { client_key: null, resolved: [], items: [{ ...base, title: "Cambiar el banner", asks_copied: false }, { ...base, title: "Pasar el presupuesto", asks_copied: true }] }, model: "x", inputTokens: 1, outputTokens: 1 };
+    };
+    await processPendingCaptures(two, db);
+    expect(seen[0]!.copiedReader).toBe("Lucas");
+
+    const inbox = await captureInbox(db, ownerActor);
+    expect(inbox.groups.flatMap((group) => group.items.map((item) => item.title))).toEqual(["Pasar el presupuesto"]);
+    expect(inbox.copied.map((item) => item.title)).toEqual(["Cambiar el banner"]);
+    expect(inbox.reviewed).toHaveLength(0);
+    expect((await dashboard(db, ownerActor)).proposed).toBe(1);
+    expect((await captureInbox(db, memberActor)).copied).toHaveLength(0);
+    must(await ops.restoreItem(db, ownerActor, { itemId: inbox.copied[0]!.id }));
+    expect((await dashboard(db, ownerActor)).proposed).toBe(2);
+    await db.update(t.captureItems).set({ state: "copied" }).where(eq(t.captureItems.id, inbox.copied[0]!.id));
+
+    // Si después se lo piden directo, lo apartado no cuenta como ya propuesto.
+    mails.push({ id: "a2", from: "ana@acme.com", to: LUCAS, subject: "Re: Piezas", text: "Lucas, ¿y el banner?", messageId: "<2@a>", references: "<1@a>" });
+    await dueNow();
+    await syncDueMailboxes(db);
+    await processPendingCaptures(oneTask("Cambiar el banner", seen), db);
+    expect(seen[1]).toMatchObject({ copiedReader: null, alreadyProposed: ["Pasar el presupuesto"] });
+    expect((await dashboard(db, ownerActor)).proposed).toBe(2);
   });
 
   it("si no hay nada para proponer no conserva el contenido", async () => {

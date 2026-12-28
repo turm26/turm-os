@@ -3,7 +3,7 @@ import { z } from "zod";
 import type { Db } from "@/db/client";
 import * as t from "@/db/schema";
 import { MAX_CAPTURE_CHARS } from "@/domain/capture";
-import { DEFAULT_MEET_SENDERS, addressesIn, buildWatchlist, captureBody, gmailQueries, headerOf, matchClients, notesDocId, threadKeyOf, type GmailMessage, type Watchlist } from "@/domain/mail";
+import { DEFAULT_MEET_SENDERS, addressesIn, buildWatchlist, captureBody, gmailQueries, headerOf, isCopied, matchClients, notesDocId, threadKeyOf, type GmailMessage, type Watchlist } from "@/domain/mail";
 import { UserError, perform, uuidSchema, type Actor } from "./core";
 import * as google from "./google";
 import { seal, unseal } from "./token-vault";
@@ -92,7 +92,7 @@ export async function mailboxList(db: Db) {
 // --- Revisión periódica (worker) ---
 
 /** Convierte un mail en una captura, o null si no es de un cliente ni unas notas de reunión. */
-export function toCapture(message: GmailMessage, account: Pick<Account, "email" | "userId">, watchlist: Watchlist, senders: string[]): typeof t.captures.$inferInsert | null {
+export function toCapture(message: GmailMessage, account: Pick<Account, "email" | "userId">, watchlist: Watchlist, senders: string[], own: string[] = [account.email]): typeof t.captures.$inferInsert | null {
   if (message.labelIds?.some((label) => label === "DRAFT" || label === "SPAM" || label === "TRASH")) return null;
   const header = (name: string) => headerOf(message.payload, name);
   const from = addressesIn(header("From"))[0];
@@ -127,6 +127,7 @@ export function toCapture(message: GmailMessage, account: Pick<Account, "email" 
     body: body.slice(0, MAX_CAPTURE_CHARS),
     fromAddress: header("From").slice(0, 300),
     clientId: match.clientId,
+    copied: isCopied(from, addressesIn(header("To")), addressesIn(header("Cc")), own),
     // El mismo mail recibido en dos casillas comparte Message-ID: entra una sola vez.
     externalId: messageId ? `mail:${messageId}` : `gmail:${account.email}:${message.id}`,
     threadKey: threadKeyOf(message),
@@ -138,6 +139,7 @@ async function syncAccount(db: Db, account: Account, watchlist: Watchlist): Prom
   const startedAt = new Date();
   const since = new Date(Math.max(account.connectedAt.getTime(), (account.lastSyncAt?.getTime() ?? 0) - OVERLAP_MS));
   const senders = meetSenders();
+  const own = (await db.select({ email: t.mailAccounts.email }).from(t.mailAccounts).where(eq(t.mailAccounts.userId, account.userId))).map((row) => row.email);
   const accessToken = await google.accessTokenFor(unseal(account.refreshTokenEnc, account.email));
 
   const found = new Set<string>();
@@ -158,7 +160,7 @@ async function syncAccount(db: Db, account: Account, watchlist: Watchlist): Prom
   let captured = 0;
   for (const message of messages) {
     // Gmail filtra por segundo y por día según el caso: nada anterior a la conexión entra.
-    const capture = Number(message.internalDate ?? 0) < account.connectedAt.getTime() - 1000 ? null : toCapture(message, account, watchlist, senders);
+    const capture = Number(message.internalDate ?? 0) < account.connectedAt.getTime() - 1000 ? null : toCapture(message, account, watchlist, senders, own);
     await db.transaction(async (tx) => {
       if (capture) captured += (await tx.insert(t.captures).values({ ...capture, nextAttemptAt: new Date() }).onConflictDoNothing({ target: t.captures.externalId }).returning({ id: t.captures.id })).length;
       await tx.insert(t.mailSeen).values({ accountId: account.id, messageId: message.id }).onConflictDoNothing();

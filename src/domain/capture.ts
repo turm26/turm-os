@@ -26,6 +26,7 @@ export const extractionSchema = z.object({
         brand_key: z.string().nullable().describe("Clave de la marca de la lista, o null si no queda claro"),
         service: z.string().nullable().describe("Clave del servicio de Turm de la lista al que corresponde, o null"),
         assignee_key: z.string().nullable().describe("Clave de la persona de Turm que el texto nombra como responsable, o null"),
+        asks_copied: z.boolean().describe("true si el mensaje nuevo le pide esto a la persona que lo recibió en copia, o la nombra como parte de esto. false si es de otros o si nadie recibió el mail en copia"),
         due_date: z.string().nullable().describe("Fecha límite AAAA-MM-DD si el texto la dice o se deduce sin dudas, si no null"),
       }),
     )
@@ -74,6 +75,8 @@ export interface CaptureText {
   alreadyProposed?: string[];
   /** Tareas de la misma conversación que todavía esperan revisión: este mail puede mostrar que ya se hicieron. */
   open?: { id: string; title: string }[];
+  /** Nombre de quien recibió el mail solo en copia, o null si es destinatario directo. */
+  copiedReader?: string | null;
 }
 
 export const SOURCE_LABEL: Record<CaptureText["source"], string> = { manual: "Texto cargado en Turm OS", gmail: "Mail", meet: "Notas de una reunión de Google Meet", note: "Notas de una reunión presencial" };
@@ -114,6 +117,7 @@ export const SYSTEM_PROMPT = [
   "- Si hay una parte marcada como mensajes anteriores, usala solo para entender el mensaje nuevo: no propongas nada que salga únicamente de ahí.",
   "- Si te paso una lista de lo ya propuesto en la conversación, no lo repitas ni con otras palabras.",
   "- Si te paso tareas pendientes de la conversación, en resolved van solo las que el mensaje nuevo muestra como ya hechas o ya contestadas, con el fragmento textual que lo prueba. Prometer que se va a hacer no es haberlo hecho. Ante la duda, no la incluyas.",
+  "- Si te digo que alguien recibió el mail solo en copia, proponé igual lo que haya y usá asks_copied para marcar lo que le toca a esa persona: lo que el mensaje nuevo le pide o donde la nombra. Que solo avise que la pone en copia no cuenta.",
   "- No inventes nada: cada propuesta debe salir del texto, y en quote copiás el fragmento textual que la justifica.",
   "- Saludos, firmas, publicidad y temas sin acción no generan propuestas. Si no hay nada concreto, devolvés una lista vacía.",
   "- No repitas la misma tarea con otras palabras.",
@@ -165,6 +169,7 @@ export function buildUserPrompt(context: ExtractionContext, capture: CaptureText
     "",
     `Origen: ${SOURCE_LABEL[capture.source]}`,
     capture.fromAddress ? `Remitente: ${capture.fromAddress}` : null,
+    capture.copiedReader ? `${capture.copiedReader}, de Turm, recibió este mail solo en copia.` : null,
     capture.receivedOn ? `Fecha del mail: ${capture.receivedOn}` : null,
     capture.subject ? `Asunto o título: ${redactSecrets(capture.subject)}` : null,
     capture.alreadyProposed?.length ? `\nYa propuesto en esta conversación:\n${capture.alreadyProposed.map((title) => `- ${title}`).join("\n")}` : null,
@@ -188,13 +193,15 @@ export interface Proposal {
   service: Service | null;
   assigneeId: string | null;
   dueDate: string | null;
+  /** De un mail en copia y sin nada para quien lo recibió: no va a la bandeja. */
+  aside: boolean;
 }
 
 /**
  * Traduce claves a identificadores y descarta lo que no cumple. Si la IA no nombra un
  * responsable, se sugiere quien tiene asignado ese servicio en esa marca.
  */
-export function toProposals(output: ExtractionOutput, context: ExtractionContext): Proposal[] {
+export function toProposals(output: ExtractionOutput, context: ExtractionContext, copied = false): Proposal[] {
   const keys = contextKeys(context);
   const norm = (key: string | null) => key?.trim().toUpperCase() ?? "";
   const clientId = context.fixedClientId ?? keys.clientByKey.get(norm(output.client_key))?.id ?? null;
@@ -230,6 +237,7 @@ export function toProposals(output: ExtractionOutput, context: ExtractionContext
       service,
       assigneeId: item.kind === "task" ? (named_assignee ?? suggested) : null,
       dueDate: item.due_date && isIsoDate(item.due_date) ? item.due_date : null,
+      aside: copied && !item.asks_copied,
     });
     if (proposals.length >= MAX_ITEMS_PER_CAPTURE) break;
   }

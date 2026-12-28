@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { addressesIn, buildWatchlist, captureBody, gmailQueries, htmlToText, matchClients, messageText, splitQuoted, type GmailMessage, type MailClient } from "@/domain/mail";
+import { addressesIn, buildWatchlist, captureBody, gmailQueries, htmlToText, isCopied, matchClients, messageText, splitQuoted, type GmailMessage, type MailClient } from "@/domain/mail";
 import { seal, unseal } from "@/server/token-vault";
 
 const client = (id: string, domains: string, extra: Partial<MailClient> = {}): MailClient => ({ id, name: id, domains, contact: "", active: true, internal: false, ...extra });
@@ -47,6 +47,14 @@ describe("qué correo se mira", () => {
     expect(matchClients("lucas@turm.com.ar", ["ana@acme.com"], watchlist)).toEqual({ related: true, clientId: "Acme" });
     expect(matchClients("ana@sur.com", [], watchlist)).toEqual({ related: true, clientId: null });
     expect(matchClients("x@noacme.com", ["lucas@turm.com.ar"], watchlist)).toEqual({ related: false, clientId: null });
+  });
+
+  it("está en copia solo si ninguna casilla propia es destinataria directa ni remitente", () => {
+    const own = ["lucas@turm.com.ar", "info@turm.com.ar"];
+    expect(isCopied("ana@acme.com", ["agus@turm.com.ar"], ["lucas@turm.com.ar"], own)).toBe(true);
+    expect(isCopied("ana@acme.com", ["info@turm.com.ar"], ["lucas@turm.com.ar"], own)).toBe(false);
+    expect(isCopied("info@turm.com.ar", ["ana@acme.com"], ["lucas@turm.com.ar"], own)).toBe(false);
+    expect(isCopied("ana@acme.com", ["equipo@turm.com.ar"], [], own)).toBe(false);
   });
 
   it("no toma como dirección lo que diga el nombre", () => {

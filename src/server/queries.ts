@@ -1,4 +1,4 @@
-import { and, asc, count, desc, eq, gte, inArray, isNotNull, isNull, ne, sql, sum } from "drizzle-orm";
+import { and, asc, count, desc, eq, gte, inArray, isNotNull, isNull, notInArray, sql, sum } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import type { Db } from "@/db/client";
 import * as t from "@/db/schema";
@@ -102,13 +102,16 @@ const captureOrigin = {
   receivedAt: t.captures.receivedAt,
   mailbox: t.captures.mailbox,
   fromAddress: t.captures.fromAddress,
-  sourceUrl: t.captures.sourceUrl,
+  sourceUrl: t.captures.sourceUrl, copied: t.captures.copied,
   clientId: t.captures.clientId,
 };
 const resolvedIn = alias(t.captures, "resolved_in");
 
+/** Días que queda a mano lo apartado por estar en copia. */
+export const COPIED_DAYS = 30;
+
 export async function captureInbox(db: Db, viewer: Viewer) {
-  const [waiting, failed, items, reviewed] = await Promise.all([
+  const [waiting, failed, items, reviewed, copied] = await Promise.all([
     db.select({ id: t.captures.id, subject: t.captures.subject, attempts: t.captures.attempts, createdAt: t.captures.createdAt }).from(t.captures).where(and(eq(t.captures.state, "pending"), visibleTo(viewer))).orderBy(asc(t.captures.createdAt)),
     db.select({ id: t.captures.id, subject: t.captures.subject, error: t.captures.error, createdAt: t.captures.createdAt }).from(t.captures).where(and(eq(t.captures.state, "failed"), visibleTo(viewer))).orderBy(desc(t.captures.createdAt)),
     db
@@ -139,9 +142,16 @@ export async function captureInbox(db: Db, viewer: Viewer) {
       .innerJoin(t.captures, eq(t.captureItems.captureId, t.captures.id))
       .leftJoin(t.clients, eq(t.captureItems.clientId, t.clients.id))
       .leftJoin(t.team, eq(t.captureItems.assigneeId, t.team.id))
-      .where(and(ne(t.captureItems.state, "proposed"), visibleTo(viewer)))
+      .where(and(notInArray(t.captureItems.state, ["proposed", "copied"]), visibleTo(viewer)))
       .orderBy(desc(t.captureItems.reviewedAt))
       .limit(12),
+    db
+      .select({ id: t.captureItems.id, title: t.captureItems.title, clientName: t.clients.name, capture: captureOrigin })
+      .from(t.captureItems)
+      .innerJoin(t.captures, eq(t.captureItems.captureId, t.captures.id))
+      .leftJoin(t.clients, eq(t.captureItems.clientId, t.clients.id))
+      .where(and(eq(t.captureItems.state, "copied"), gte(t.captures.createdAt, new Date(Date.now() - COPIED_DAYS * 86_400_000)), visibleTo(viewer)))
+      .orderBy(desc(t.captures.createdAt), asc(t.captureItems.createdAt)),
   ]);
   type Row = (typeof items)[number];
   const groups: { capture: Row["capture"]; items: (Row["item"] & { resolved: Row["resolved"] })[] }[] = [];
@@ -151,7 +161,7 @@ export async function captureInbox(db: Db, viewer: Viewer) {
     if (group) group.items.push(item);
     else groups.push({ capture: row.capture, items: [item] });
   }
-  return { waiting, failed, groups, reviewed };
+  return { waiting, failed, groups, reviewed, copied };
 }
 export type ReviewedItem = Awaited<ReturnType<typeof captureInbox>>["reviewed"][number];
 

@@ -111,6 +111,12 @@ export function matchClients(from: string, recipients: string[], watchlist: Watc
   return { related: found.size > 0, clientId: found.size === 1 ? [...found][0]! : null };
 }
 
+/** Si la persona figura solo en copia. own son todas sus casillas: alcanza con que una sea destinataria directa. */
+export function isCopied(from: string, to: string[], cc: string[], own: string[]): boolean {
+  const mine = new Set(own.map((address) => address.toLowerCase()));
+  return !mine.has(from) && !to.some((address) => mine.has(address)) && cc.some((address) => mine.has(address));
+}
+
 // --- Mensaje de la API de Gmail ---
 
 export interface GmailPart {

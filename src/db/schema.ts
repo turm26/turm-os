@@ -136,7 +136,7 @@ export const captureState = pgEnum("capture_state", ["pending", "done", "failed"
 export const captureItemKind = pgEnum("capture_item_kind", ["task", "decision"]);
 /** queued: el worker la manda al Tablero. sent: creada allá. failed: necesita que alguien corrija algo. */
 export const tableroState = pgEnum("tablero_state", ["queued", "sent", "failed"]);
-/** done: ya estaba hecha cuando se revisó. discarded: la propuesta no servía. copied: de un mail en copia que no le pide nada a quien lo recibió; se aparta sin revisar. */
+/** done: ya estaba hecha cuando se revisó. discarded: la propuesta no servía. copied: no le toca a quien recibió el mail (estaba en copia, o es una consulta del equipo al cliente); se aparta sin revisar. */
 export const captureItemState = pgEnum("capture_item_state", ["proposed", "approved", "discarded", "done", "copied"]);
 
 /**

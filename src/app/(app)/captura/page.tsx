@@ -126,10 +126,10 @@ export default async function ReviewPage({ searchParams }: { searchParams: Promi
       {inbox.copied.length > 0 && (
         <details className="card" style={{ marginTop: 24 }}>
           <summary>
-            <b>En copia, no te piden nada</b> ({inbox.copied.length})
+            <b>No te piden nada</b> ({inbox.copied.length})
           </summary>
           <p className="muted" style={{ marginTop: 10 }}>
-            De mails donde estás solo en copia, últimos {COPIED_DAYS} días. No hace falta que hagas nada con esto.
+            De mails donde estás solo en copia o donde el equipo le consulta algo al cliente, últimos {COPIED_DAYS} días. No hace falta que hagas nada con esto.
           </p>
           {inbox.copied.map((item) => (
             <div key={item.id} className="reviewed">

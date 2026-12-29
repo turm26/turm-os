@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { addressesIn, buildWatchlist, captureBody, gmailQueries, htmlToText, isCopied, matchClients, messageText, splitQuoted, type GmailMessage, type MailClient } from "@/domain/mail";
+import { addressesIn, buildWatchlist, captureBody, gmailQueries, htmlToText, isCopied, isFromTeam, matchClients, messageText, splitQuoted, type GmailMessage, type MailClient } from "@/domain/mail";
 import { seal, unseal } from "@/server/token-vault";
 
 const client = (id: string, domains: string, extra: Partial<MailClient> = {}): MailClient => ({ id, name: id, domains, contact: "", active: true, internal: false, ...extra });
@@ -55,6 +55,11 @@ describe("qué correo se mira", () => {
     expect(isCopied("ana@acme.com", ["info@turm.com.ar"], ["lucas@turm.com.ar"], own)).toBe(false);
     expect(isCopied("info@turm.com.ar", ["ana@acme.com"], ["lucas@turm.com.ar"], own)).toBe(false);
     expect(isCopied("ana@acme.com", ["equipo@turm.com.ar"], [], own)).toBe(false);
+  });
+
+  it("reconoce lo que escribió Turm, también desde un correo público cargado en Equipo", () => {
+    const list = buildWatchlist([client("Acme", "acme.com")], ["lucas@turm.com.ar", "vale@gmail.com"]);
+    expect(["Agustín <Agus@turm.com.ar>", "vale@gmail.com", "otra@gmail.com", "ana@acme.com"].map((from) => isFromTeam(from, list))).toEqual([true, true, false, false]);
   });
 
   it("no toma como dirección lo que diga el nombre", () => {

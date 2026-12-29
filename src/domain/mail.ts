@@ -30,6 +30,8 @@ export interface Watchlist {
   ignored: { clientName: string; domain: string; reason: string }[];
   /** Clientes activos cuyos mails no se van a reconocer. */
   unreachable: string[];
+  /** Dominios y direcciones de Turm. */
+  team: { domains: Set<string>; addresses: Set<string> };
 }
 
 /** Direcciones escritas en un texto libre, sin repetir. */
@@ -38,10 +40,10 @@ export const addressesInText = (text: string) => [...new Set(text.toLowerCase().
 /** Dominios y direcciones que se vigilan. Los propios quedan afuera: si no, entraría todo el correo de Turm. */
 export function buildWatchlist(clients: MailClient[], ownAddresses: string[]): Watchlist {
   const ownExact = new Set(ownAddresses.map((address) => address.toLowerCase()));
-  const own = new Set(ownAddresses.map(domainOf).filter((domain) => domain !== null && !PUBLIC_DOMAINS.has(domain)));
+  const own = new Set(ownAddresses.map(domainOf).filter((domain): domain is string => domain !== null && !PUBLIC_DOMAINS.has(domain)));
   for (const client of clients) if (client.internal) for (const domain of parseDomains(client.domains)) own.add(domain);
 
-  const watchlist: Watchlist = { domains: new Map(), addresses: new Map(), ignored: [], unreachable: [] };
+  const watchlist: Watchlist = { domains: new Map(), addresses: new Map(), ignored: [], unreachable: [], team: { domains: own, addresses: ownExact } };
   for (const client of clients) {
     if (!client.active || client.internal) continue;
     let usable = 0;
@@ -109,6 +111,12 @@ export function matchClients(from: string, recipients: string[], watchlist: Watc
   const bySender = new Set(clientsOf(from, watchlist));
   const found = bySender.size ? bySender : new Set(recipients.flatMap((address) => clientsOf(address, watchlist)));
   return { related: found.size > 0, clientId: found.size === 1 ? [...found][0]! : null };
+}
+
+/** Si lo escribió alguien de Turm: por el dominio, o por la dirección exacta de quien usa un correo público. */
+export function isFromTeam(from: string, { team }: Watchlist): boolean {
+  const address = addressesIn(from)[0];
+  return address !== undefined && (team.addresses.has(address) || team.domains.has(domainOf(address) ?? ""));
 }
 
 /** Si la persona figura solo en copia. own son todas sus casillas: alcanza con que una sea destinataria directa. */

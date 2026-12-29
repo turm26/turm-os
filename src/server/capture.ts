@@ -3,7 +3,9 @@ import type { Db } from "@/db/client";
 import * as t from "@/db/schema";
 import { toProposals, toResolved, type CaptureText, type ExtractionContext } from "@/domain/capture";
 import { clientForAddress, todayInZone, type Service } from "@/domain/text";
+import { isFromTeam } from "@/domain/mail";
 import type { Extractor } from "./capture-ai";
+import { currentWatchlist } from "./mail";
 import { recordExtraction } from "./ops";
 
 /** Lo que la IA necesita saber: clientes activos con sus marcas y responsables, y el equipo. */
@@ -66,6 +68,7 @@ export async function processPendingCaptures(extractor: Extractor, db: Db, limit
     const clients = await db.select({ id: t.clients.id, domains: t.clients.domains }).from(t.clients).where(eq(t.clients.internal, false));
     const fixedClientId = capture.clientId ?? clientForAddress(capture.fromAddress, clients);
     const context = await extractionContext(db, fixedClientId, capture.brandId);
+    const fromTeam = capture.source === "gmail" && capture.fromAddress !== null && isFromTeam(capture.fromAddress, await currentWatchlist(db));
     const previous = capture.threadKey
       ? await db
           .select({ title: t.captureItems.title })
@@ -75,8 +78,8 @@ export async function processPendingCaptures(extractor: Extractor, db: Db, limit
             and(
               eq(t.captures.threadKey, capture.threadKey),
               ne(t.captures.id, capture.id),
-              // Lo apartado por estar en copia nadie lo vio: si ahora se lo piden directo, se propone.
-              capture.copied ? undefined : ne(t.captureItems.state, "copied"),
+              // Lo apartado nadie lo vio: si ahora se lo piden directo o contesta el cliente, se propone.
+              capture.copied && fromTeam ? undefined : ne(t.captureItems.state, "copied"),
             ),
           )
           .orderBy(desc(t.captureItems.createdAt))
@@ -104,9 +107,10 @@ export async function processPendingCaptures(extractor: Extractor, db: Db, limit
         alreadyProposed: previous.map((item) => item.title),
         open,
         copiedReader: reader?.name ?? null,
+        fromTeam,
       };
       const result = await extractor(context, text);
-      const proposals = toProposals(result.output, context, capture.copied);
+      const proposals = toProposals(result.output, context, text);
       const clientId = fixedClientId ?? (proposals.length > 0 && proposals.every((proposal) => proposal.clientId === proposals[0]!.clientId) ? proposals[0]!.clientId : null);
       await recordExtraction(db, { captureId: capture.id, ok: true, proposals, resolved: toResolved(result.output, text), clientId, model: result.model, inputTokens: result.inputTokens, outputTokens: result.outputTokens });
     } catch (error) {

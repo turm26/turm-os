@@ -26,7 +26,11 @@ export const extractionSchema = z.object({
         brand_key: z.string().nullable().describe("Clave de la marca de la lista, o null si no queda claro"),
         service: z.string().nullable().describe("Clave del servicio de Turm de la lista al que corresponde, o null"),
         assignee_key: z.string().nullable().describe("Clave de la persona de Turm que el texto nombra como responsable, o null"),
-        asks_copied: z.boolean().describe("true si el mensaje nuevo le pide esto a la persona que lo recibió en copia, o la nombra como parte de esto. false si es de otros o si nadie recibió el mail en copia"),
+        concerns: z
+          .enum(["asked_client", "copied_reader", "client_answer", "other"])
+          .describe(
+            "asked_client: alguien de Turm se lo pregunta o se lo pide al cliente, le toca al cliente. copied_reader: el mensaje nuevo se lo pide a la persona de Turm que lo recibió en copia, o la nombra como parte de esto. client_answer: lo deja para hacer o decidir la respuesta del cliente a algo que Turm le había preguntado o pedido en los mensajes anteriores. other: cualquier otro caso",
+          ),
         due_date: z.string().nullable().describe("Fecha límite AAAA-MM-DD si el texto la dice o se deduce sin dudas, si no null"),
       }),
     )
@@ -77,6 +81,8 @@ export interface CaptureText {
   open?: { id: string; title: string }[];
   /** Nombre de quien recibió el mail solo en copia, o null si es destinatario directo. */
   copiedReader?: string | null;
+  /** Lo escribió alguien de Turm: lo que pregunta o pide ahí le toca al cliente. */
+  fromTeam?: boolean;
 }
 
 export const SOURCE_LABEL: Record<CaptureText["source"], string> = { manual: "Texto cargado en Turm OS", gmail: "Mail", meet: "Notas de una reunión de Google Meet", note: "Notas de una reunión presencial" };
@@ -113,11 +119,12 @@ export const SYSTEM_PROMPT = [
   "Reglas:",
   "- Una tarea es algo que alguien de Turm tiene que hacer. Una decisión es algo que se acordó con el cliente (presupuesto, enfoque, fechas, aprobaciones, cambios de alcance).",
   "- Algo que falta hacer, pedir, conseguir o aprobar es una tarea, aunque se haya hablado con el cliente. Es decisión solo lo que ya quedó cerrado.",
-  "- En un mail escrito por alguien de Turm, lo que promete hacer es una tarea; lo que le pide al cliente en ese mismo mail ya está pedido y no lo es.",
+  "- En un mail escrito por alguien de Turm, lo que promete hacer es una tarea; lo que le pregunta o le pide al cliente ya está pedido y le toca al cliente: no lo propongas, ni como «responder las consultas». Si igual lo incluís, va con concerns asked_client.",
   "- Si hay una parte marcada como mensajes anteriores, usala solo para entender el mensaje nuevo: no propongas nada que salga únicamente de ahí.",
   "- Si te paso una lista de lo ya propuesto en la conversación, no lo repitas ni con otras palabras.",
   "- Si te paso tareas pendientes de la conversación, en resolved van solo las que el mensaje nuevo muestra como ya hechas o ya contestadas, con el fragmento textual que lo prueba. Prometer que se va a hacer no es haberlo hecho. Ante la duda, no la incluyas.",
-  "- Si te digo que alguien recibió el mail solo en copia, proponé igual lo que haya y usá asks_copied para marcar lo que le toca a esa persona: lo que el mensaje nuevo le pide o donde la nombra. Que solo avise que la pone en copia no cuenta.",
+  "- Si te digo que alguien recibió el mail solo en copia, proponé igual lo que haya y usá concerns copied_reader solo para lo que le toca a esa persona: lo que el mensaje nuevo le pide o donde la nombra. Que solo avise que la pone en copia no cuenta. Una pregunta en plural («¿les gustaría?») es para los destinatarios, no para quien está en copia.",
+  "- Si el mail es del cliente y contesta algo que Turm le preguntó o pidió en los mensajes anteriores, lo que esa respuesta deja para hacer o decidir va con concerns client_answer.",
   "- No inventes nada: cada propuesta debe salir del texto, y en quote copiás el fragmento textual que la justifica.",
   "- Saludos, firmas, publicidad y temas sin acción no generan propuestas. Si no hay nada concreto, devolvés una lista vacía.",
   "- No repitas la misma tarea con otras palabras.",
@@ -168,7 +175,7 @@ export function buildUserPrompt(context: ExtractionContext, capture: CaptureText
     `Servicios: ${services}`,
     "",
     `Origen: ${SOURCE_LABEL[capture.source]}`,
-    capture.fromAddress ? `Remitente: ${capture.fromAddress}` : null,
+    capture.fromAddress ? `Remitente: ${capture.fromAddress}${capture.fromTeam ? " (es de Turm: lo que pregunta o pide es para el cliente, salvo que le hable a alguien de Turm)" : ""}` : null,
     capture.copiedReader ? `${capture.copiedReader}, de Turm, recibió este mail solo en copia.` : null,
     capture.receivedOn ? `Fecha del mail: ${capture.receivedOn}` : null,
     capture.subject ? `Asunto o título: ${redactSecrets(capture.subject)}` : null,
@@ -193,15 +200,40 @@ export interface Proposal {
   service: Service | null;
   assigneeId: string | null;
   dueDate: string | null;
-  /** De un mail en copia y sin nada para quien lo recibió: no va a la bandeja. */
+  /** No le toca a quien recibió el mail (ver isAside): no va a la bandeja. */
   aside: boolean;
+}
+
+/** Lo que se sabe del mail sin preguntarle a la IA. */
+export type MailFacts = Pick<CaptureText, "body" | "copiedReader" | "fromTeam">;
+
+const words = (text: string): string[] => text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+
+/** Si lo nuevo del mail nombra a la persona. El encabezado «Para:» no cuenta: ahí figura siempre. */
+function namesReader(body: string, reader: string): boolean {
+  const fresh = body.split(EARLIER_MESSAGES)[0]!.replace(/^Para: .*\n/, "").replace(/\S+@\S+/g, "");
+  const [first] = words(reader);
+  return first !== undefined && words(fresh).includes(first);
+}
+
+/**
+ * Si una propuesta se aparta de la bandeja. Lo que el equipo le consulta al cliente, siempre. En copia
+ * queda solo lo que le piden a esa persona y lo que deja la respuesta del cliente a una consulta de Turm.
+ */
+function isAside(concerns: ExtractionOutput["items"][number]["concerns"], mail: MailFacts): boolean {
+  if (mail.fromTeam && concerns === "asked_client") return true;
+  if (!mail.copiedReader) return false;
+  // La IA llegó a tomar como pedido para quien está en copia una consulta al cliente: se exige que lo nombren.
+  if (mail.fromTeam) return concerns !== "copied_reader" || !namesReader(mail.body, mail.copiedReader);
+  if (concerns === "client_answer") return !mail.body.includes(EARLIER_MESSAGES);
+  return concerns !== "copied_reader";
 }
 
 /**
  * Traduce claves a identificadores y descarta lo que no cumple. Si la IA no nombra un
  * responsable, se sugiere quien tiene asignado ese servicio en esa marca.
  */
-export function toProposals(output: ExtractionOutput, context: ExtractionContext, copied = false): Proposal[] {
+export function toProposals(output: ExtractionOutput, context: ExtractionContext, mail: MailFacts = { body: "" }): Proposal[] {
   const keys = contextKeys(context);
   const norm = (key: string | null) => key?.trim().toUpperCase() ?? "";
   const clientId = context.fixedClientId ?? keys.clientByKey.get(norm(output.client_key))?.id ?? null;
@@ -237,7 +269,7 @@ export function toProposals(output: ExtractionOutput, context: ExtractionContext
       service,
       assigneeId: item.kind === "task" ? (named_assignee ?? suggested) : null,
       dueDate: item.due_date && isIsoDate(item.due_date) ? item.due_date : null,
-      aside: copied && !item.asks_copied,
+      aside: isAside(item.concerns, mail),
     });
     if (proposals.length >= MAX_ITEMS_PER_CAPTURE) break;
   }

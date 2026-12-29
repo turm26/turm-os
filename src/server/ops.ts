@@ -431,7 +431,7 @@ export const recordExtraction = (
       .where(eq(t.captures.id, capture.id));
     const aside = input.proposals.filter((proposal) => proposal.aside).length;
     const forReview = input.proposals.length - aside;
-    await log("capture.done", `La IA propuso ${forReview} ${forReview === 1 ? "elemento" : "elementos"} para revisar${aside ? ` y apartó ${aside} de un mail en copia` : ""}`, clientId);
+    await log("capture.done", `La IA propuso ${forReview} ${forReview === 1 ? "elemento" : "elementos"} para revisar${aside ? ` y apartó ${aside} que no le toca a quien recibió el mail` : ""}`, clientId);
     return null;
   });
 

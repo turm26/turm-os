@@ -33,7 +33,7 @@ const item = (over: Partial<ExtractionOutput["items"][number]> = {}): Extraction
   quote: "",
   brand_key: null,
   service: null,
-  asks_copied: false, assignee_key: null,
+  concerns: "other", assignee_key: null,
   due_date: null,
   ...over,
 });
@@ -45,7 +45,7 @@ describe("propuestas", () => {
   });
 
   it("respeta el responsable que nombra el texto", () => {
-    const [proposal] = toProposals({ client_key: "c1", resolved: [], items: [item({ service: "meta_ads", asks_copied: false, assignee_key: "p2" })] }, context);
+    const [proposal] = toProposals({ client_key: "c1", resolved: [], items: [item({ service: "meta_ads", concerns: "other", assignee_key: "p2" })] }, context);
     expect(proposal!.assigneeId).toBe("t-agos");
   });
 
@@ -72,7 +72,7 @@ describe("propuestas", () => {
       {
         client_key: "C9",
         resolved: [],
-        items: [item({ due_date: "2026-02-30", asks_copied: false, assignee_key: "P9" }), item({ title: "  ajustar presupuesto " }), item({ title: "  " }), item({ kind: "decision", title: "Pausar Google", asks_copied: false, assignee_key: "P1" })],
+        items: [item({ due_date: "2026-02-30", concerns: "other", assignee_key: "P9" }), item({ title: "  ajustar presupuesto " }), item({ title: "  " }), item({ kind: "decision", title: "Pausar Google", concerns: "other", assignee_key: "P1" })],
       },
       context,
     );
@@ -112,5 +112,30 @@ describe("lo que un mail posterior ya resolvió", () => {
 
   it("saca el nombre de quien escribió", () => {
     expect(['"Flor Paz" <flor@acme.com>', "flor@acme.com", "<flor@acme.com>", null].map(senderName)).toEqual(["Flor Paz", "flor@acme.com", "flor@acme.com", ""]);
+  });
+});
+
+describe("qué se aparta de la bandeja", () => {
+  const aside = (concerns: ExtractionOutput["items"][number]["concerns"], mail: Parameters<typeof toProposals>[2]) => toProposals({ client_key: null, resolved: [], items: [item({ concerns })] }, context, mail)[0]!.aside;
+  const team = (text: string, copiedReader: string | null = "Lucas") => ({ body: `Para: belu@acme.com, Lucas <lucas@turm.com.ar>\n\n${text}`, copiedReader, fromTeam: true });
+
+  it("de un mail del equipo queda solo lo que nombra a quien está en copia", () => {
+    expect(aside("copied_reader", team("¿Les gustaría un avatar?"))).toBe(true);
+    expect(aside("copied_reader", team("Lucas te pasa el presupuesto"))).toBe(false);
+    expect(aside("asked_client", team("Copio a Lucas. ¿Les gustaría un avatar?"))).toBe(true);
+    expect(aside("copied_reader", team(`Dale\n${EARLIER_MESSAGES}\n> Lucas, ¿lo ves?`))).toBe(true);
+  });
+
+  it("como destinatario directo se aparta solo la consulta al cliente", () => {
+    expect(aside("asked_client", team("¿Va con avatar?", null))).toBe(true);
+    expect(aside("other", team("Mañana lo subo", null))).toBe(false);
+    expect(aside("asked_client", { body: "¿Va con avatar?" })).toBe(false);
+  });
+
+  it("de un mail del cliente en copia queda la respuesta a Turm, si hay a qué responder", () => {
+    const reply = { body: `Con avatar\n${EARLIER_MESSAGES}\n> ¿Va con avatar?`, copiedReader: "Lucas" };
+    expect(aside("client_answer", reply)).toBe(false);
+    expect(aside("other", reply)).toBe(true);
+    expect(aside("client_answer", { ...reply, body: "Con avatar" })).toBe(true);
   });
 });

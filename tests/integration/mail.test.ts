@@ -29,7 +29,7 @@ const oneTask =
   (title: string, seen: CaptureText[] = []): Extractor =>
   async (_context, capture) => {
     seen.push(capture);
-    return { output: { client_key: null, resolved: [], items: [{ kind: "task", title, detail: "", quote: "", brand_key: null, service: null, asks_copied: false, assignee_key: null, due_date: null }] }, model: "x", inputTokens: 1, outputTokens: 1 };
+    return { output: { client_key: null, resolved: [], items: [{ kind: "task", title, detail: "", quote: "", brand_key: null, service: null, concerns: "other", assignee_key: null, due_date: null }] }, model: "x", inputTokens: 1, outputTokens: 1 };
   };
 
 describe("dos casillas de la misma persona", () => {
@@ -187,7 +187,7 @@ describe("del mail a la bandeja", () => {
     const base = { kind: "task" as const, detail: "", quote: "", brand_key: null, service: null, assignee_key: null, due_date: null };
     const two: Extractor = async (_context, capture) => {
       seen.push(capture);
-      return { output: { client_key: null, resolved: [], items: [{ ...base, title: "Cambiar el banner", asks_copied: false }, { ...base, title: "Pasar el presupuesto", asks_copied: true }] }, model: "x", inputTokens: 1, outputTokens: 1 };
+      return { output: { client_key: null, resolved: [], items: [{ ...base, title: "Cambiar el banner", concerns: "other" }, { ...base, title: "Pasar el presupuesto", concerns: "copied_reader" }] }, model: "x", inputTokens: 1, outputTokens: 1 };
     };
     await processPendingCaptures(two, db);
     expect(seen[0]!.copiedReader).toBe("Lucas");
@@ -209,6 +209,36 @@ describe("del mail a la bandeja", () => {
     await processPendingCaptures(oneTask("Cambiar el banner", seen), db);
     expect(seen[1]).toMatchObject({ copiedReader: null, alreadyProposed: ["Pasar el presupuesto"] });
     expect((await dashboard(db, ownerActor)).proposed).toBe(2);
+  });
+
+  it("lo que el equipo le consulta al cliente no aparece, y la respuesta del cliente sí", async () => {
+    const { db, ownerActor } = world;
+    await addClient("Acme", "acme.com");
+    const mails: FakeMail[] = [{ id: "a1", from: "Agustín <agus@turm.com.ar>", to: "belu@acme.com", cc: LUCAS, subject: "Re: Video", text: "Hola Belu, ¿les gustaría que sumemos un avatar?", messageId: "<1@t>" }];
+    fakeGoogle({ [LUCAS]: mails });
+    must(await connect(LUCAS));
+    await syncDueMailboxes(db);
+    const seen: CaptureText[] = [];
+    const says =
+      (title: string, concerns: "copied_reader" | "client_answer"): Extractor =>
+      async (context, capture) => {
+        const result = await oneTask(title, seen)(context, capture);
+        return { ...result, output: { ...result.output, items: result.output.items.map((item) => ({ ...item, concerns })) } };
+      };
+    // Aunque la IA diga que es para Lucas, el mail no lo nombra.
+    await processPendingCaptures(says("Responder las consultas de Belu", "copied_reader"), db);
+    expect(seen[0]).toMatchObject({ fromTeam: true, copiedReader: "Lucas" });
+    let inbox = await captureInbox(db, ownerActor);
+    expect(inbox.groups).toHaveLength(0);
+    expect(inbox.copied.map((item) => item.title)).toEqual(["Responder las consultas de Belu"]);
+
+    mails.push({ id: "a2", from: "belu@acme.com", to: "agus@turm.com.ar", cc: LUCAS, subject: "Re: Video", text: "Sí, con avatar\n\nEl mar, 29 dic 2026, Agustín escribió:\n> ¿les gustaría que sumemos un avatar?", messageId: "<2@a>", references: "<1@t>" });
+    await dueNow();
+    await syncDueMailboxes(db);
+    await processPendingCaptures(says("Sumar un avatar al video", "client_answer"), db);
+    expect(seen[1]).toMatchObject({ fromTeam: false, copiedReader: "Lucas", alreadyProposed: [] });
+    inbox = await captureInbox(db, ownerActor);
+    expect(inbox.groups.flatMap((group) => group.items.map((item) => item.title))).toEqual(["Sumar un avatar al video"]);
   });
 
   it("si no hay nada para proponer no conserva el contenido", async () => {
